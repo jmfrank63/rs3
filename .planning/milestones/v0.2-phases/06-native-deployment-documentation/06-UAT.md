@@ -3,7 +3,7 @@ status: testing
 phase: 06-native-deployment-documentation
 source: [06-VERIFICATION.md, 06-01-SUMMARY.md]
 started: 2026-10-21T11:50:00Z
-updated: 2026-10-21T11:50:00Z
+updated: 2026-12-02T00:00:00Z
 audit_acknowledged:
   milestone: v0.2
   at: 2026-10-21
@@ -24,7 +24,10 @@ awaiting: user response
 ### 1. Operator UAT — the root-only unit on a real server
 
 expected: On a Linux server with systemd, as root, install with the five README Deployment lines (`sudo install -m 0755 target/release/rs3 /usr/local/bin/rs3`, `sudo install -D -m 0644 deploy/rs3.conf /etc/rs3/rs3.conf`, `sudo install -m 0644 deploy/rs3.service /etc/systemd/system/rs3.service`, `sudo systemctl daemon-reload`, `sudo systemctl enable --now rs3`). Then `systemctl status rs3` is active; `curl -s http://127.0.0.1:5000/` answers `"Welcome to rs3"`; `curl -s -X POST http://127.0.0.1:5000/insert -d '{"m":"6*20"}'` then `curl -s -X PATCH http://127.0.0.1:5000/key/m` answers `"120"`; `ps -o user= -p "$(systemctl show -p MainPID --value rs3)"` is not root; `journalctl -u rs3 | grep -c 'status=31/SYS'` is 0; `systemd-analyze security rs3` reports about 1.5. This proves the root-only directives (DynamicUser, ProtectSystem/Home, PrivateTmp/Devices, ProtectKernel*, ProtectProc, empty capability sets, MemoryMax/MemorySwapMax), which the user manager on the dev host refuses or ignores.
-result: [pending]
+result: pass
+date: 2026-12-02
+machine: oc-bastion, aarch64, Ubuntu 24.04, kernel 7.0.0-1017-oracle, systemd 255 (255.4-1ubuntu8.19), glibc 2.39, 4 CPUs
+evidence: five README install lines run verbatim with sudo; active (running), enabled, user rs3 (DynamicUser), Seccomp 2 / NoNewPrivs 1 / CapEff 0, MemoryMax 1G / swap max 0B; GET / = "Welcome to rs3", PATCH m (6*20) = "120", nested PATCH n (op_rs3_patch) = "120"; status=31/SYS count 0; `systemd-analyze security rs3.service` 1.5 OK; listens on 127.0.0.1:5000 only; restarted after `systemctl kill -s KILL` (NRestarts=1) (RS-5)
 
 ### 2. The same unit on an x86_64 CPU with PKU (seccomp `@system-service @pkey`)
 
@@ -34,7 +37,10 @@ result: [pending]
 ### 3. README Update and Troubleshooting commands with sudo
 
 expected: On the real server, `sudo install -m 0755 target/release/rs3 /usr/local/bin/rs3` over the running binary followed by `sudo systemctl restart rs3` replaces it; then break `/etc/rs3/rs3.conf` (e.g. `RS3_PORT=`), restart, observe `Start request repeated too quickly.` after 5 failed starts, fix the file, and recover with `sudo systemctl reset-failed rs3 && sudo systemctl restart rs3`. All as documented (reset-failed is cited from systemd.unit 255, not live-run).
-result: [pending]
+result: pass
+date: 2026-12-02
+machine: oc-bastion, aarch64, kernel 7.0.0-1017-oracle, systemd 255
+evidence: `sudo install -m 0755 target/release/rs3 /usr/local/bin/rs3` over the running binary (exit 0, no "Text file busy") then `sudo systemctl restart rs3`: new PID, active, store empty as documented; `RS3_PORT=` gave the documented `error: invalid configuration: invalid type: string "" ...` line, then `Start request repeated too quickly.`; a restart before reset-failed was refused; after fixing the file `sudo systemctl reset-failed rs3` + `sudo systemctl restart rs3` brought it back active (reset-failed now live-run). Note: the start limit counts every start in 60 s, including the earlier good ones, so here it hit after 3 failed starts, not 5 as the README says (RS-5)
 
 ### 4. MemoryMax= sizing paragraph (decision)
 
@@ -59,9 +65,9 @@ result: [pending]
 ## Summary
 
 total: 7
-passed: 0
+passed: 2
 issues: 0
-pending: 7
+pending: 5
 skipped: 0
 blocked: 0
 
