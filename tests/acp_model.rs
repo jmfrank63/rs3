@@ -9,7 +9,7 @@ mod common;
 mod model;
 
 #[cfg(test)]
-mod tests {
+mod real_model {
     use std::sync::{Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
