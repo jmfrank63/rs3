@@ -61,6 +61,8 @@ CANONICAL = [
     "          components: rustfmt, clippy",
     "      - name: Cache cargo and target",
     "        uses: Swatinem/rust-cache@v2",
+    "        with:",
+    "          save-if: ${{ github.ref == 'refs/heads/main' }}",
     "      - name: Repo guards",
     "        run: bash scripts/ci-guards.sh",
     "      - name: cargo fmt --check",
@@ -103,8 +105,10 @@ STEP_KEYS = {"name", "uses", "with", "run"}
 ALLOWED_WITH = {
     "actions/checkout@v7": set(),
     "dtolnay/rust-toolchain@1.99.1": {"components"},
-    "Swatinem/rust-cache@v2": set(),
+    "Swatinem/rust-cache@v2": {"save-if"},
 }
+# RS-3: only main writes the cargo/target cache, so branch entries cannot evict it.
+RUST_CACHE_SAVE_IF = "${{ github.ref == 'refs/heads/main' }}"
 
 
 def unexpected(obj, allowed):
@@ -228,6 +232,12 @@ def structure_errors(text):
         errs.append(f"run steps out of order: {runs}")
     elif all(p >= 0 for p in pos) and runs != REQUIRED_RUNS:
         errs.append(f"run steps must be exactly {REQUIRED_RUNS}, got {runs}")
+    for s in steps:
+        if str(s.get("uses", "")) == "Swatinem/rust-cache@v2":
+            with_ = s.get("with") if isinstance(s.get("with"), dict) else {}
+            if with_.get("save-if") != RUST_CACHE_SAVE_IF:
+                errs.append(f"Swatinem/rust-cache@v2 needs save-if: {RUST_CACHE_SAVE_IF},"
+                            f" got {with_.get('save-if')!r}")
     if any("actions-rs/" in str(u) for u in uses):
         errs.append("actions-rs/* is forbidden")
     return errs
