@@ -31,8 +31,16 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # RS-3: only main saves the ~1.5 GB cargo/target cache. Branch and PR runs used to
+      # save their own entries too (push + pull_request = two per change), which pushed
+      # main's entry out of the 10 GB repo cache, so main rebuilt everything (V8 bindings
+      # included) on every merge. Branches and PRs restore main's entry by prefix. The
+      # rusty_v8 prebuilt itself downloads in seconds and needs no cache of its own; on a
+      # hit it is already inside target/.
       - name: Cache cargo and target
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Repo guards
         run: bash scripts/ci-guards.sh

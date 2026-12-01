@@ -308,6 +308,9 @@ expect_wf_fail 'checkout with: repository: other/repo' \
 expect_wf_fail 'rust-toolchain with: toolchain: nightly' \
   "sed -i 's|^          components: rustfmt, clippy\$|          components: rustfmt, clippy\n          toolchain: nightly|' $WF && grep -q 'toolchain: nightly' $WF" \
   "unexpected with: inputs ['toolchain'] for dtolnay/rust-toolchain@1.99.1"
+expect_wf_fail 'rust-cache save-if: true (every branch saves again, RS-3)' \
+  "sed -i \"s|^          save-if: .*\$|          save-if: true|\" $WF && grep -qx '          save-if: true' $WF" \
+  "Swatinem/rust-cache@v2 needs save-if"
 expect_wf_fail 'working-directory: experiments/hashring on the cargo test step' \
   "sed -i 's|^        run: cargo test --locked\$|        run: cargo test --locked\n        working-directory: experiments/hashring|' $WF && grep -q 'working-directory' $WF" \
   "unexpected keys ['working-directory']"
