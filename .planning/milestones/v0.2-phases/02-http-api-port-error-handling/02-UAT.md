@@ -1,9 +1,9 @@
 ---
-status: testing
+status: complete
 phase: 02-http-api-port-error-handling
 source: [02-VERIFICATION.md]
 started: 2026-10-20T19:35:00Z
-updated: 2026-10-21T09:45:00Z
+updated: 2026-12-01T19:07:13Z
 audit_acknowledged:
   milestone: v0.2
   at: 2026-10-21
@@ -12,13 +12,7 @@ audit_acknowledged:
 
 ## Current Test
 
-number: 2
-name: Valid dotenv file with stray keys configures /ip
-expected: |
-  Binary started under `env -i PATH="$PATH"` from a directory whose dotenv file holds SERVER.HOST=127.0.0.1,
-  SERVER.PORT=18469, SERVER=x and OTHER=1 answers `curl -s http://127.0.0.1:18469/ip` with 200 and
-  body `"{'IP' : '127.0.0.1'}"`.
-awaiting: user response
+[testing complete]
 
 ## Tests
 
@@ -32,12 +26,16 @@ evidence: "Operator run reported 2026-10-21: binary under `env -i` in a director
 ### 2. Valid dotenv file with stray keys configures /ip
 
 expected: Use a .env with `SERVER.HOST=127.0.0.1`, `SERVER.PORT=18469`, `SERVER=x` and `OTHER=1`. Run the binary under `env -i PATH="$PATH"`, then `curl -s http://127.0.0.1:18469/ip`. Expect 200 with body `"{'IP' : '127.0.0.1'}"`.
-result: [pending]
+result: pass
+source: operator (agent run on the owner's machine)
+evidence: "Live run 2026-12-01T19:07Z on oc-bastion (aarch64, kernel 7.0.0-1017-oracle, 4 CPUs), debug binary built from 70ce732 (src identical to main fdc0793), in a fresh temp directory, as a separate process on 127.0.0.1:18469 (not the installed rs3 service). The .env held SERVER.HOST=127.0.0.1, SERVER.PORT=18469, SERVER=x and OTHER=1. `env -i PATH=\"$PATH\" rs3` printed the in-memory STORAGE.PATH warning and `Starting Http server at host address: 127.0.0.1, with port: 18469!`; `curl -s http://127.0.0.1:18469/ip` answered HTTP 200 with body `\"{'IP' : '127.0.0.1'}\"`. The stray keys SERVER and OTHER did not break configuration. SIGTERM ended it with exit 0." (RS-9)
 
 ### 3. Process env overrides the dotenv file
 
 expected: Use the same file but with the host line `SERVER.HOST=10.255.255.1`. Start with `env -i PATH="$PATH" SERVER.HOST=127.0.0.1 .../rs3` and curl /ip on the file's port. /ip reports 127.0.0.1 (the environment wins over the file).
-result: [pending]
+result: pass
+source: operator (agent run on the owner's machine)
+evidence: "Same run, machine and binary as test 2. With the .env host line changed to SERVER.HOST=10.255.255.1, `env -i PATH=\"$PATH\" SERVER.HOST=127.0.0.1 rs3` started on 127.0.0.1:18469 and `curl -s http://127.0.0.1:18469/ip` answered HTTP 200 with `\"{'IP' : '127.0.0.1'}\"`, so the process environment wins over the file. Control: the same .env without the override exits 1 with `error: cannot bind 10.255.255.1:18469: Cannot assign requested address (os error 99)`, which proves the file host was otherwise used." (RS-9)
 
 ### 4. No gate-greening by suppression (test-tier prohibition, all three plans)
 
@@ -49,9 +47,9 @@ evidence: "Covered on the current tree by the operator's re-run reported 2026-10
 ## Summary
 
 total: 4
-passed: 2
+passed: 4
 issues: 0
-pending: 2
+pending: 0
 skipped: 0
 blocked: 0
 
