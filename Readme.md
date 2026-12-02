@@ -17,8 +17,9 @@ sessions for the T3 Code (ACP) adapter, and with `CLUSTER.*` set, a 3- or
 [docs/distributed-design.md](docs/distributed-design.md).
 
 The original 2021 MSc version, including its multi-container deployment setup,
-is preserved at git tag `msc`. `Vagrantfile`, `aws/` and `experiments/` belong
-to that 2021 setup and are not maintained for the current version.
+is preserved at git tag `msc` (including its `Vagrantfile`). `aws/` and
+`experiments/` belong to that 2021 setup and are not maintained for the
+current version.
 
 ## Requirements
 

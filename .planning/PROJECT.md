@@ -92,7 +92,7 @@ None yet. `/gsd-new-milestone` defines the next milestone's requirements; the ca
 
 ### Out of Scope
 
-- `experiments/`, `aws/`, `Vagrantfile` — left untouched in v0.2. The one exception is the deleted stale `experiments/web_scrape_s3_api/Cargo.lock`, which triggered Dependabot alerts. The `Vagrantfile` still points at the deleted `docker_rs3/`; it is MSc-era material, kept at tag `msc`
+- `experiments/`, `aws/` — left untouched in v0.2. The one exception is the deleted stale `experiments/web_scrape_s3_api/Cargo.lock`, which triggered Dependabot alerts. The MSc-era `Vagrantfile` (an Ubuntu 20.04 VM provisioned with the deleted `docker_rs3/` Ansible playbook) was deleted on 2026-12-01 (RS-10); it is kept at tag `msc`
 - Container images — dropped on 2026-10-21: rs3 ships as a native binary on a single Linux server (see Key Decisions)
 - Git integration / serving repos over HTTP — future milestone (FUT-01, FUT-04); keep architecture open for it
 - VS Code integration / LSP-style access — future milestone (FUT-02)
