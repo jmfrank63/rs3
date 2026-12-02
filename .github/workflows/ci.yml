@@ -2,8 +2,12 @@
 # (guard (g) in scripts/ci-guards.sh). Update CANONICAL in the same change as any edit here.
 name: CI
 
+# RS-3: push runs only on main; a branch is tested through its pull_request run. Before, a
+# PR commit ran the whole workflow twice (push + pull_request).
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +23,7 @@ env:
 
 jobs:
   ci:
-    name: fmt, clippy, test, release smoke (x86_64)
+    name: fmt, clippy, test (x86_64)
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -51,8 +55,35 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: cargo test
-        run: cargo test --locked
+      # RS-3: the real-model tests (every test in a `real_model` module) run in the
+      # `model` job below, in parallel. --skip and the filter there are the same substring,
+      # so the two jobs together run every test exactly once.
+      - name: cargo test (without real-model tests)
+        run: cargo test --locked -- --skip real_model
+
+  # RS-3: real-model tests and the release smoke, in parallel with `ci`. Each job keeps its
+  # own rust-cache entry (rust-cache keys on the job id), saved only on main: this one holds
+  # the release build, `ci` does not.
+  model:
+    name: real-model tests, release smoke (x86_64)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: cargo test (real-model tests only)
+        run: cargo test --locked -- real_model
 
       - name: cargo build --release
         run: cargo build --release --locked
