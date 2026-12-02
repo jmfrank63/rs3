@@ -652,8 +652,10 @@ If `/etc/rs3/rs3.conf` is missing, systemd itself logs:
 Failed to load environment files: No such file or directory
 ```
 
-After 5 failed starts within 60 s the unit stops retrying, logs the line
-below and stays failed:
+After 5 starts within 60 s the unit stops retrying, logs the line below
+and stays failed. systemd counts every start in that window, not only the
+failed ones, so a restart or two just before can make it give up after
+fewer failures:
 
 ```text
 Start request repeated too quickly.
