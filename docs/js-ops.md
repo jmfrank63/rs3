@@ -1,10 +1,13 @@
 # rs3 JavaScript store ops
 
 `PATCH /key/{key}` runs the value stored under `key` as a JavaScript script on
-deno_core 0.413 (an embedded V8). Scripts reach the store through five ops on
+deno_core 0.413 (an embedded V8). Scripts reach the store through seven ops on
 `Deno.core.ops`. Each op's JavaScript name is the name of its Rust function, so
-the five ops are `op_rs3_list`, `op_rs3_get`, `op_rs3_insert`, `op_rs3_delete`
-and `op_rs3_patch`.
+the five store ops are `op_rs3_list`, `op_rs3_get`, `op_rs3_insert`,
+`op_rs3_delete` and `op_rs3_patch`. Two more ops, `op_rs3_now()` (the current
+time in milliseconds since the Unix epoch) and `op_rs3_random()` (a random
+64-bit unsigned integer), take no argument and return decimal strings; they
+exist so that script goals can be replayed (see Script goals).
 
 Every op takes and returns strings. Errors are ordinary JavaScript exceptions
 that a script can catch with `try`/`catch`. After a nested host fault, every op
@@ -178,7 +181,9 @@ and the depth limit wins over the script's own error (422 `js_error`).
   shared between PATCH requests, and nothing survives from one run of a script
   to the next except what it wrote to the store.
 - The store is shared. A value written by one script is immediately visible to
-  every other script and to the HTTP routes.
+  every other script and to the HTTP routes on the same node. In cluster mode
+  PATCH writes are applied to the receiving node only and are not replicated
+  (a known bug, RS-11); a script goal's writes are replicated.
 - `op_rs3_list()` output is sorted by key in byte order (uppercase before
   lowercase), exactly like `GET /list`, and uses the same text format.
 
@@ -199,7 +204,8 @@ and the depth limit wins over the script's own error (422 `js_error`).
 ## Sandbox and known limits
 
 - Scripts run in bare deno_core. `fetch`, `require` and `setTimeout` are
-  undefined, and there is no file or network access.
+  undefined, and there is no file or network access. `console.log(..)` exists
+  and writes to the server's stdout, like `Deno.core.print`.
 - `Deno.core.print(text)` still works. It writes `text` unchanged (raw,
   unescaped) to the server's stdout, not to the HTTP response. A script can
   therefore print anything there, including text that looks like rs3's own
@@ -277,10 +283,41 @@ To run it against a server on localhost:5000:
 3. Run it: `PATCH /key/fac` answers 200 with the body `"120"`.
 
 `requests/rs3_http_localhost_5000.http` walks through this and the other
-samples (sum, store and the binary tree) as REST-client requests.
+samples as REST-client requests. Their inputs and answers:
+
+| Script (`requests/`) | Input to insert first | PATCH answer |
+|---|---|---|
+| `fac.txt` | `{"num":"5"}` | `"120"` |
+| `sum.txt` | `{"numbers":"1 2 3 4 5 6 7 8 9 10"}` | `"55"` |
+| `store.txt` | none | `"{\"res\":\"1111\"}"`, then `GET /key/res` answers `"1111"` |
+| `bin.txt` | `{"tree":"8 10 12 5 3 6"}` | `"{\"value\":8,\"left\":{\"value\":5,\"left\":{\"value\":3},\"right\":{\"value\":6}},\"right\":{\"value\":10,\"right\":{\"value\":12}}}"` |
+
+The 2021 `rs3_insert` echo listed keys alphabetically; `op_rs3_insert` now
+echoes them in the order of the JSON body.
+
+## Script goals
+
+A script goal (`POST /goals` with `{"priority":0,"script":"<key>"}`, needs
+`STORAGE.PATH`) runs the script with the same ops as PATCH, but every op
+result is written to the goal's log. After a crash or failover the script runs
+again: logged ops return their recorded results without touching the store,
+and only new ops run live, so each write is applied once. The script must
+therefore make the same op calls in the same order every time. Use
+`op_rs3_now()` and `op_rs3_random()` instead of `Date.now()`, `new Date()` or
+`Math.random()`, which give different values on a rerun.
+
+- A rerun that calls a different op, or the same op with different arguments,
+  throws `Error: replay diverged`, and the goal fails with `replay_diverged`.
+- A goal whose lease another node took over gets `Error: fenced`.
+- A goal on a cluster without quorum gets `Error: unavailable` and runs again
+  later.
+- In a cluster, time spent waiting for the cluster to commit a write does not
+  count toward the 5000 ms limit, up to 50 s in total.
+- Script goals share the JS workers with PATCH requests.
 
 ## Stored scripts after upgrading
 
-The store lives in memory and starts empty on every boot, so nothing written
-by an old rs3 version survives the upgrade. After upgrading, migrate your
-scripts with the table above and insert them again.
+Data written by the 2021 version was kept in memory only, so nothing from it
+survives the upgrade. Migrate your scripts with the table above and insert
+them again. With `STORAGE.PATH` set, scripts you insert now survive restarts;
+without it the store still starts empty on every boot.

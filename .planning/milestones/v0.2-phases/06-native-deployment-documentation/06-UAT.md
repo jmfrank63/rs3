@@ -53,7 +53,9 @@ evidence: "Measured 2026-12-01 on oc-bastion (aarch64, 4 CPUs, kernel 7.0.0-1017
 ### 5. README readability for a newcomer
 
 expected: Read Readme.md end to end as a newcomer; it is enough to build, configure, run, call, deploy and extend rs3 without reading the source.
-result: [pending]
+result: pass
+source: agent read-through (RS-8), 2026-12-02
+evidence: "A fresh agent read Readme.md end to end as a newcomer and checked it against the code at 15fcf04 and live runs (in-memory node, STORAGE.PATH node with restart, 3-node loopback cluster). Every key/value row held except the 413 casing. Fixed in the RS-8 PR: an overview of the two layers, the fast test command and model download, the missing config keys, 405 vs 404, the 413 text, six missing error codes, /goals/checker without storage, /goals/generated and /goals/{id}/storage, reason and node fields, coding goals need a model, session turn numbering and 409, the seven ops, console.log, restart wording with STORAGE.PATH, the systemd unit has no STORAGE.PATH (with how to add it), the /raft/* routes in the security note, the two-job CI, and the known bug that PATCH writes are not replicated in a cluster (tracked separately)."
 
 ### 6. Remote CI on this HEAD
 
