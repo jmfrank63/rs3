@@ -27,7 +27,8 @@ current version.
   `clippy`. With rustup installed, the first `cargo` command in the repo
   installs the pinned toolchain automatically. The crate uses edition 2024 and
   declares `rust-version = "1.99"`.
-- **Linux with glibc**, on x86_64 or aarch64.
+- **Linux with glibc**, on x86_64 or aarch64, or **Windows** on x86_64 (native MSVC
+  build, see [Windows](#windows)).
 - **Network on the first build.** The `v8` crate's build script downloads the
   V8 prebuilt static library for your target from the denoland/rusty_v8
   GitHub releases (about 36–37 MiB compressed). It needs network access plus
@@ -38,6 +39,27 @@ current version.
   releases URL).
 - **Disk:** `target/` needs several GB: 2.5–4 GB for a debug build with tests,
   about 1 GB for a release build.
+
+### Windows
+
+rs3 builds and runs natively on Windows (`x86_64-pc-windows-msvc`), without WSL. It needs
+rustup and the MSVC C++ build tools with a Windows SDK (Visual Studio or its Build Tools,
+"Desktop development with C++"). The same `cargo` commands work; the binary is
+`target\release\rs3.exe`. Tested on 2026-12-02 (RS-15): build, clippy, all unit and
+integration tests and the real-model tests pass.
+
+- **Line endings:** `.gitattributes` keeps the files the build embeds, and the shell scripts,
+  LF on checkout. A CRLF copy would change the TypeScript checker's hash, and nodes with
+  different hashes decline each other's coding goals.
+- **Tests that need Unix signals** (SIGTERM, SIGSTOP/SIGCONT) or `sh` and `/proc` are compiled
+  on Unix only: five tests in `tests/restart.rs`, `tests/goals.rs`, `tests/cluster.rs` and
+  `tests/sealing.rs`.
+- **Stopping:** Windows has no SIGTERM. Ctrl-C stops rs3 gracefully; a service manager's stop
+  is a hard kill, which rs3 survives like `kill -9` (goals resume after the restart).
+- **Firewall:** a node bound to a non-loopback address needs an inbound rule for its port.
+- **Linker warning LNK4098** (mixed C runtimes, from the V8 prebuilt) is harmless. Building
+  with `RUSTFLAGS="-C target-feature=+crt-static"` links without it and needs no Visual C++
+  redistributable on the target machine.
 
 ## Quick start
 
