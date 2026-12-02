@@ -580,14 +580,35 @@ out past the cap instead of killed. Reaching the cap kills rs3 inside its own
 cgroup instead of other services on the host, and rs3 restarts with an empty
 store.
 
-Size the value to the server. The stored data counts against the cap. On top
-of it, budget about 5 MB per running script (up to 4 per PATCH, one PATCH per
-CPU), and about 4× the stored data for each `GET /list` or `op_rs3_list()`
-that runs at the same time (up to one per CPU), because each one copies the
-whole store. These are rough measurements from a release build. So keep the
-stored data well below MemoryMax / (1 + 4 × CPUs): with the shipped 1G on a
-4-CPU server, that is about 60 MB. On a 64-CPU server, full nested load alone
-needs more than the shipped 1G.
+Size the value to the server. Memory use grows with the number of CPUs (rs3
+runs one actix worker and one JS worker per CPU) and with the stored data:
+
+- **Base:** about 10 MiB plus 8 MiB per CPU once every JS worker has run
+  scripts (measured: 3 MiB idle, 33–43 MiB on 4 CPUs after hundreds of
+  nested PATCHes with an empty store).
+- **Stored data:** about 1.5× its size (keys plus values).
+- **Copies of the whole store:** each `GET /list` and each `op_rs3_list()`
+  that runs at the same time briefly needs about 5× the stored data. Up to
+  one of each per CPU can run at once, so the worst case is 2 × CPUs copies.
+  The allocator keeps most of that memory after the burst instead of giving
+  it back to the system, so one busy moment sets the level for the rest of
+  the process's life.
+
+Rule of thumb:
+
+```text
+MemoryMax ≥ 10 MiB + 8 MiB × CPUs + stored data × (2 + 12 × CPUs)
+```
+
+Turned around, keep the stored data below
+(MemoryMax − 10 MiB − 8 MiB × CPUs) / (2 + 12 × CPUs). With the shipped 1G on
+a 4-CPU server that is about 20 MB. A release build on 4 CPUs with 20 MB stored
+peaked at 894 MiB under repeated rounds of 4 `GET /list` plus 4
+`op_rs3_list()` at once, and at 1.5 GiB (over the cap) with 50 MB stored. If
+the clients never list the whole store, only the base and the 1.5× apply.
+On a 64-CPU server the base alone is over 500 MiB, so raise `MemoryMax=`
+there. Check the real use with
+`systemctl show -p MemoryCurrent -p MemoryPeak rs3`.
 
 ### Check
 

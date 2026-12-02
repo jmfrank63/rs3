@@ -21,8 +21,9 @@ SyslogIdentifier=rs3
 Restart=on-failure
 RestartSec=2
 # No V8 heap limit yet (v2): cap the whole service so rs3, not the host, is
-# OOM-killed and restarted (with an empty store). Size to the server and the
-# stored data (see "Service user and sandbox" in Readme.md).
+# OOM-killed and restarted (with an empty store). Rule of thumb (see "Service
+# user and sandbox" in Readme.md): MemoryMax >= 10 MiB + 8 MiB x CPUs +
+# stored data x (2 + 12 x CPUs). 1G holds about 20 MB of data on 4 CPUs.
 MemoryMax=1G
 # Without this, rs3 would be swapped out past MemoryMax= instead of killed.
 MemorySwapMax=0
