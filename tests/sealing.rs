@@ -356,6 +356,8 @@ mod tests {
         assert_eq!(restored, sealed);
     }
 
+    // Unix only: pausing a node needs SIGSTOP/SIGCONT, which Windows lacks.
+    #[cfg(unix)]
     #[test]
     fn a_paused_node_keeps_full_copies_until_it_resumes() {
         let mut cluster = Cluster::start_with("sealing-paused", 5, SLOW);

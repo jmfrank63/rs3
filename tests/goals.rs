@@ -4,6 +4,7 @@ mod common;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -143,6 +144,8 @@ mod tests {
         }
     }
 
+    // Unix only: Windows has no SIGTERM to send to one child process.
+    #[cfg(unix)]
     #[test]
     fn a_goal_resumes_and_finishes_after_a_graceful_stop() {
         let dir = TempDir::new("goals-term");

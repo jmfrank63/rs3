@@ -393,6 +393,8 @@ mod tests {
         }
     }
 
+    // Unix only: pausing a node needs SIGSTOP/SIGCONT, which Windows lacks.
+    #[cfg(unix)]
     #[test]
     fn a_paused_leader_that_resumes_commits_nothing_and_every_output_is_correct() {
         let mut cluster = Cluster::start_with("cluster-stop-leader", 3, RATE);
