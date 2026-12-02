@@ -56,6 +56,7 @@ async fn start_cluster(
         db,
         store.clone(),
         cluster.snapshot_every,
+        cluster.heartbeat_ms,
     )
     .await
     .map(|node| Some(Arc::new(node)))

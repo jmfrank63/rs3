@@ -123,6 +123,7 @@ mod tests {
             db.clone(),
             Store::durable(db).unwrap(),
             crate::raft::testing::SNAPSHOT_EVERY,
+            crate::raft::HEARTBEAT_MS,
         )
         .await
         .unwrap();
@@ -152,6 +153,7 @@ mod tests {
             db.clone(),
             Store::durable(db).unwrap(),
             crate::raft::testing::SNAPSHOT_EVERY,
+            crate::raft::HEARTBEAT_MS,
         )
         .await
         .unwrap();

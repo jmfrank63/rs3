@@ -31,9 +31,9 @@ pub struct Network {
 }
 
 impl Network {
-    pub fn new() -> Result<Self, reqwest::Error> {
+    pub fn new(connect_timeout: Duration) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_millis(300))
+            .connect_timeout(connect_timeout)
             .timeout(RPC_TIMEOUT)
             .build()?;
         Ok(Self {
@@ -159,7 +159,7 @@ mod tests {
     }
 
     async fn vote_error(addr: String) -> Box<RPCError<u64, BasicNode, RaftError<u64>>> {
-        let mut peer = Network::new()
+        let mut peer = Network::new(crate::raft::connect_timeout(crate::raft::HEARTBEAT_MS))
             .unwrap()
             .new_client(2, &BasicNode::new(addr))
             .await;

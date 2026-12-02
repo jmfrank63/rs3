@@ -21,7 +21,7 @@ use config::{Config, ConfigError, Environment};
 use serde::Deserialize;
 
 /// The only configuration keys read from the dotenv file and the environment.
-const CONFIG_KEYS: [&str; 16] = [
+const CONFIG_KEYS: [&str; 17] = [
     "server.host",
     "server.port",
     "storage.path",
@@ -38,6 +38,7 @@ const CONFIG_KEYS: [&str; 16] = [
     "cluster.peers",
     "cluster.snapshot_every",
     "cluster.shrink_after",
+    "cluster.heartbeat_ms",
 ];
 
 /// Address the HTTP server binds to.
@@ -125,6 +126,8 @@ pub struct ClusterSettings {
     pub snapshot_every: u64,
     /// How long two peers may stay silent before the leader drops them from the voters.
     pub shrink_after: Duration,
+    /// Milliseconds between leader heartbeats; elections and the peer connect timeout scale with it.
+    pub heartbeat_ms: u64,
 }
 
 /// Log entries applied between snapshots unless `CLUSTER.SNAPSHOT_EVERY` says otherwise.
@@ -141,6 +144,7 @@ struct RawCluster {
     peers: Option<String>,
     snapshot_every: Option<u64>,
     shrink_after: Option<u64>,
+    heartbeat_ms: Option<u64>,
 }
 
 impl RawCluster {
@@ -171,11 +175,16 @@ impl RawCluster {
         if shrink_after == 0 {
             return Err(invalid("CLUSTER.SHRINK_AFTER must be positive"));
         }
+        let heartbeat_ms = self.heartbeat_ms.unwrap_or(crate::raft::HEARTBEAT_MS);
+        if heartbeat_ms == 0 {
+            return Err(invalid("CLUSTER.HEARTBEAT_MS must be positive"));
+        }
         Ok(Some(ClusterSettings {
             node_id,
             peers,
             snapshot_every,
             shrink_after: Duration::from_secs(shrink_after),
+            heartbeat_ms,
         }))
     }
 }
@@ -416,6 +425,23 @@ mod tests {
         assert_eq!(set, std::time::Duration::from_secs(5));
         let zero = with(&[("CLUSTER.SHRINK_AFTER", "0")]).unwrap_err();
         assert!(zero.to_string().contains("SHRINK_AFTER"), "{zero}");
+    }
+
+    #[test]
+    fn the_heartbeat_defaults_to_fifty_milliseconds_and_can_be_set_but_not_to_zero() {
+        let with = |extra: &[(&str, &str)]| {
+            let mut pairs = vec![
+                ("STORAGE.PATH", "/d"),
+                ("CLUSTER.NODE_ID", "1"),
+                ("CLUSTER.PEERS", "1=a:1"),
+            ];
+            pairs.extend_from_slice(extra);
+            clustered(&pairs).map(|s| s.cluster.unwrap().heartbeat_ms)
+        };
+        assert_eq!(with(&[]).unwrap(), 50);
+        assert_eq!(with(&[("CLUSTER.HEARTBEAT_MS", "500")]).unwrap(), 500);
+        let zero = with(&[("CLUSTER.HEARTBEAT_MS", "0")]).unwrap_err();
+        assert!(zero.to_string().contains("HEARTBEAT_MS"), "{zero}");
     }
 
     #[test]
