@@ -7,7 +7,8 @@
 # one line, the same on every host: 1=host:port,2=host:port,3=host:port. Node ID listens on the
 # host:port listed for it, so use an address the other hosts reach (e.g. a Tailscale IP).
 #
-#   start   start node ID in the background and wait until it answers GET / (at most 60 s)
+#   start   start node ID in the background and wait until it answers GET / (at most 60 s);
+#           refused when the node's data was created with a different peer list (wipe it first)
 #   stop    SIGTERM, then SIGKILL after 10 s; kill: SIGKILL at once (a crash, for tests)
 #   status  print whether node ID runs, its pid, and whether it is the leader
 #   wipe    delete node ID's database and log (the node must be stopped)
@@ -48,9 +49,23 @@ case $cmd in
 start)
   if running; then echo "node $id already runs (pid $(pid))"; exit 0; fi
   [ -x "$bin" ] || { echo "no rs3 binary at $bin (cargo build --release --locked)" >&2; exit 1; }
+  # A node keeps the membership it was first started with in its database and ignores a changed
+  # CLUSTER.PEERS, so refuse a peer list that differs from the one this node's data belongs to.
+  if [ -f "$dir/peers" ] && [ "$(cat "$dir/peers")" != "$peers" ]; then
+    echo "node $id's data in $dir belongs to the peer list $(cat "$dir/peers");" \
+      "wipe it first or use another RS3_CLUSTER_DIR" >&2
+    exit 1
+  fi
   mkdir -p "$dir"
-  # The working directory is the node's own, so no .env of the checkout is read.
-  (cd "$dir" && exec setsid env "SERVER.HOST=${addr%:*}" "SERVER.PORT=${addr##*:}" \
+  echo "$peers" >"$dir/peers"
+  # The working directory is the node's own, so no .env of the checkout is read. With a systemd
+  # user manager the node gets its own scope, so it outlives the session (or agent) that started
+  # it; setsid alone does not survive a session whose processes are cleaned up when it ends.
+  detach=(setsid)
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    detach=(systemd-run --user --scope --quiet --collect "--unit=rs3-cluster-node$id-$$" setsid)
+  fi
+  (cd "$dir" && exec "${detach[@]}" env "SERVER.HOST=${addr%:*}" "SERVER.PORT=${addr##*:}" \
     "STORAGE.PATH=$dir/rs3.redb" "CLUSTER.NODE_ID=$id" "CLUSTER.PEERS=$peers" \
     "$bin" >>rs3.log 2>&1 </dev/null) &
   echo $! >"$pidf"
