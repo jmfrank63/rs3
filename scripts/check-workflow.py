@@ -38,6 +38,8 @@ CANONICAL = [
     "name: CI",
     "on:",
     "  push:",
+    "    branches:",
+    "      - main",
     "  pull_request:",
     "  workflow_dispatch:",
     "permissions:",
@@ -49,7 +51,7 @@ CANONICAL = [
     "  CARGO_TERM_COLOR: always",
     "jobs:",
     "  ci:",
-    "    name: fmt, clippy, test, release smoke (x86_64)",
+    "    name: fmt, clippy, test (x86_64)",
     "    runs-on: ubuntu-26.04",
     "    timeout-minutes: 45",
     "    steps:",
@@ -69,8 +71,25 @@ CANONICAL = [
     "        run: cargo fmt --check",
     "      - name: cargo clippy",
     "        run: cargo clippy --all-targets --locked -- -D warnings",
-    "      - name: cargo test",
-    "        run: cargo test --locked",
+    "      - name: cargo test (without real-model tests)",
+    "        run: cargo test --locked -- --skip real_model",
+    "  model:",
+    "    name: real-model tests, release smoke (x86_64)",
+    "    runs-on: ubuntu-26.04",
+    "    timeout-minutes: 45",
+    "    steps:",
+    "      - name: Checkout",
+    "        uses: actions/checkout@v7",
+    "      - name: Install Rust 1.99.1",
+    "        uses: dtolnay/rust-toolchain@1.99.1",
+    "        with:",
+    "          components: rustfmt, clippy",
+    "      - name: Cache cargo and target",
+    "        uses: Swatinem/rust-cache@v2",
+    "        with:",
+    "          save-if: ${{ github.ref == 'refs/heads/main' }}",
+    "      - name: cargo test (real-model tests only)",
+    "        run: cargo test --locked -- real_model",
     "      - name: cargo build --release",
     "        run: cargo build --release --locked",
     "      - name: Release smoke",
@@ -83,14 +102,24 @@ EXPECTED_USES = [
     "dtolnay/rust-toolchain@1.99.1",
     "Swatinem/rust-cache@v2",
 ]
-REQUIRED_RUNS = [
-    "bash scripts/ci-guards.sh",
-    "cargo fmt --check",
-    "cargo clippy --all-targets --locked -- -D warnings",
-    "cargo test --locked",
-    "cargo build --release --locked",
-    "bash scripts/ci-smoke.sh",
-]
+# RS-3: two parallel jobs, in this order, each with exactly these run steps in this order.
+# `ci` skips every test in a `real_model` module and `model` runs only those (the same
+# substring for --skip and the filter), so together they run every test exactly once.
+REAL_MODEL_SKIP = "cargo test --locked -- --skip real_model"
+REAL_MODEL_ONLY = "cargo test --locked -- real_model"
+REQUIRED_RUNS = {
+    "ci": [
+        "bash scripts/ci-guards.sh",
+        "cargo fmt --check",
+        "cargo clippy --all-targets --locked -- -D warnings",
+        REAL_MODEL_SKIP,
+    ],
+    "model": [
+        REAL_MODEL_ONLY,
+        "cargo build --release --locked",
+        "bash scripts/ci-smoke.sh",
+    ],
+}
 # Keys that could weaken or bypass a gate step if set on the job or a step.
 FORBIDDEN_KEYS = ("continue-on-error", "env", "if", "shell")
 # Allow-lists: anything else could redirect or neuter the gates (checkout `ref:`/`repository:`,
@@ -98,6 +127,9 @@ FORBIDDEN_KEYS = ("continue-on-error", "env", "if", "shell")
 # trigger filters). PyYAML loads the bare key `on` as True, so both spellings are allowed.
 WORKFLOW_KEYS = {"name", "on", True, "permissions", "concurrency", "env", "jobs"}
 TRIGGERS = {"push", "pull_request", "workflow_dispatch"}
+# RS-3: push only on main (a branch is tested by its pull_request run, not twice); the
+# other triggers stay unfiltered.
+PUSH_FILTER = {"branches": ["main"]}
 CONCURRENCY_KEYS = {"group", "cancel-in-progress"}
 CONCURRENCY_GROUP = "ci-${{ github.ref }}"
 JOB_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}
@@ -159,7 +191,9 @@ def structure_errors(text):
     else:
         if extra := sorted(str(t) for t in set(triggers) - TRIGGERS):
             errs.append(f"unexpected triggers {extra} (allowed: {sorted(TRIGGERS)})")
-        for t in sorted(TRIGGERS):
+        if triggers.get("push") != PUSH_FILTER:
+            errs.append(f"push trigger must be exactly {PUSH_FILTER!r}, got {triggers.get('push')!r}")
+        for t in sorted(TRIGGERS - {"push"}):
             if triggers.get(t) not in (None, {}):
                 errs.append(f"{t} trigger must not be filtered, got {triggers.get(t)!r}")
     if wf.get("permissions") != {"contents": "read"}:
@@ -178,68 +212,77 @@ def structure_errors(text):
     if "defaults" in wf:
         errs.append("workflow: defaults is forbidden")
     jobs = wf.get("jobs") or {}
-    if not isinstance(jobs, dict) or list(jobs) != ["ci"]:
-        errs.append(f"exactly one job 'ci' expected, got {list(jobs) if isinstance(jobs, dict) else jobs!r}")
+    if not isinstance(jobs, dict) or list(jobs) != list(REQUIRED_RUNS):
+        errs.append(f"exactly the jobs {list(REQUIRED_RUNS)} expected, in this order, got"
+                    f" {list(jobs) if isinstance(jobs, dict) else jobs!r}")
         jobs = jobs if isinstance(jobs, dict) else {}
-    job = jobs.get("ci") or {}
+    for name, required in REQUIRED_RUNS.items():
+        errs += job_errors(name, jobs.get(name), required)
+    return errs
+
+
+def job_errors(name, job, required):
+    """The policy for one job: keys, runner, timeout, actions, and its exact run steps."""
+    errs = []
+    if job is None:
+        return [f"job {name}: missing"]
     if not isinstance(job, dict):
-        errs.append(f"job 'ci' must be a mapping, got {job!r}")
-        job = {}
+        return [f"job {name}: must be a mapping, got {job!r}"]
     if job.get("runs-on") != "ubuntu-26.04":
-        errs.append(f"runs-on must be ubuntu-26.04, got {job.get('runs-on')!r}")
+        errs.append(f"job {name}: runs-on must be ubuntu-26.04, got {job.get('runs-on')!r}")
     if job.get("timeout-minutes") != 45:
-        errs.append("timeout-minutes: 45 required")
+        errs.append(f"job {name}: timeout-minutes: 45 required")
     if "defaults" in job:
-        errs.append("job: defaults is forbidden")
+        errs.append(f"job {name}: defaults is forbidden")
     steps = job.get("steps") or []
     if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
-        errs.append("job steps must be a list of mappings")
+        errs.append(f"job {name}: steps must be a list of mappings")
         steps = []
-    for scope, obj in [("job", job)] + [(f"step {i}", s) for i, s in enumerate(steps)]:
+    for scope, obj in [(f"job {name}", job)] + [(f"job {name} step {i}", s) for i, s in enumerate(steps)]:
         for key in FORBIDDEN_KEYS:
             if key in obj:
                 errs.append(f"{scope}: {key} is forbidden")
     if extra := unexpected(job, JOB_KEYS):
-        errs.append(f"job: unexpected keys {extra}")
+        errs.append(f"job {name}: unexpected keys {extra}")
     for i, s in enumerate(steps):
         if extra := unexpected(s, STEP_KEYS):
-            errs.append(f"step {i}: unexpected keys {extra}")
+            errs.append(f"job {name} step {i}: unexpected keys {extra}")
         if ("uses" in s) == ("run" in s):
-            errs.append(f"step {i}: needs exactly one of uses or run")
+            errs.append(f"job {name} step {i}: needs exactly one of uses or run")
         with_ = s.get("with") or {}
         if not isinstance(with_, dict):
-            errs.append(f"step {i}: with must be a mapping, got {with_!r}")
+            errs.append(f"job {name} step {i}: with must be a mapping, got {with_!r}")
         elif "run" in s and with_:
-            errs.append(f"step {i}: with is only allowed on uses steps")
+            errs.append(f"job {name} step {i}: with is only allowed on uses steps")
         elif "uses" in s:
             if extra := sorted(set(map(str, with_)) - ALLOWED_WITH.get(str(s["uses"]), set())):
-                errs.append(f"step {i}: unexpected with: inputs {extra} for {s['uses']}")
+                errs.append(f"job {name} step {i}: unexpected with: inputs {extra} for {s['uses']}")
     uses = [s["uses"] for s in steps if "uses" in s]
     if uses != EXPECTED_USES:
-        errs.append(f"uses must be exactly {EXPECTED_USES} in order, got {uses}")
+        errs.append(f"job {name}: uses must be exactly {EXPECTED_USES} in order, got {uses}")
     for s in steps:
         if str(s.get("uses", "")).startswith("dtolnay/rust-toolchain"):
             with_ = s.get("with") if isinstance(s.get("with"), dict) else {}
             comps = {c.strip() for c in str(with_.get("components", "")).split(",")}
             if not {"rustfmt", "clippy"} <= comps:
-                errs.append("dtolnay/rust-toolchain needs components: rustfmt, clippy")
+                errs.append(f"job {name}: dtolnay/rust-toolchain needs components: rustfmt, clippy")
     runs = [str(s["run"]).strip() for s in steps if "run" in s]
-    pos = [runs.index(r) if r in runs else -1 for r in REQUIRED_RUNS]
-    for r, p in zip(REQUIRED_RUNS, pos):
+    pos = [runs.index(r) if r in runs else -1 for r in required]
+    for r, p in zip(required, pos):
         if p < 0:
-            errs.append(f"missing run step: {r!r}")
+            errs.append(f"job {name}: missing run step: {r!r}")
     if all(p >= 0 for p in pos) and pos != sorted(pos):
-        errs.append(f"run steps out of order: {runs}")
-    elif all(p >= 0 for p in pos) and runs != REQUIRED_RUNS:
-        errs.append(f"run steps must be exactly {REQUIRED_RUNS}, got {runs}")
+        errs.append(f"job {name}: run steps out of order: {runs}")
+    elif all(p >= 0 for p in pos) and runs != required:
+        errs.append(f"job {name}: run steps must be exactly {required}, got {runs}")
     for s in steps:
         if str(s.get("uses", "")) == "Swatinem/rust-cache@v2":
             with_ = s.get("with") if isinstance(s.get("with"), dict) else {}
             if with_.get("save-if") != RUST_CACHE_SAVE_IF:
-                errs.append(f"Swatinem/rust-cache@v2 needs save-if: {RUST_CACHE_SAVE_IF},"
+                errs.append(f"job {name}: Swatinem/rust-cache@v2 needs save-if: {RUST_CACHE_SAVE_IF},"
                             f" got {with_.get('save-if')!r}")
     if any("actions-rs/" in str(u) for u in uses):
-        errs.append("actions-rs/* is forbidden")
+        errs.append(f"job {name}: actions-rs/* is forbidden")
     return errs
 
 

@@ -1221,7 +1221,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod cluster_model {
+mod real_model {
     use std::path::Path;
     use std::time::Duration;
 
