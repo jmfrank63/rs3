@@ -70,9 +70,9 @@ result: [pending]
 ## Summary
 
 total: 7
-passed: 3
+passed: 4
 issues: 0
-pending: 4
+pending: 3
 skipped: 0
 blocked: 0
 
