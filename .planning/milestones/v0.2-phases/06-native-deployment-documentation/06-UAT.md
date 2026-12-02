@@ -3,7 +3,7 @@ status: testing
 phase: 06-native-deployment-documentation
 source: [06-VERIFICATION.md, 06-01-SUMMARY.md]
 started: 2026-10-21T11:50:00Z
-updated: 2026-12-02T00:00:00Z
+updated: 2026-12-02T09:00:00Z
 audit_acknowledged:
   milestone: v0.2
   at: 2026-10-21
@@ -12,12 +12,12 @@ audit_acknowledged:
 
 ## Current Test
 
-number: 1
-name: Operator UAT — the root-only unit on a real server
+number: 2
+name: The same unit on an x86_64 CPU with PKU (seccomp `@system-service @pkey`)
 expected: |
-  rs3 active under the DynamicUser (not root); GET / answers "Welcome to rs3"; PATCH of 6*20 answers "120";
-  no status=31/SYS line in the journal; systemd-analyze security rs3 reports an exposure of about 1.5.
-awaiting: user response
+  Test 1 repeated on an x86_64 host with memory protection keys, including a nested PATCH; both answer "120",
+  no SIGSYS or EPERM from pkey_alloc / pkey_mprotect.
+awaiting: an x86_64 machine with PKU (RS-6)
 
 ## Tests
 
@@ -45,7 +45,8 @@ evidence: `sudo install -m 0755 target/release/rs3 /usr/local/bin/rs3` over the 
 ### 4. MemoryMax= sizing paragraph (decision)
 
 expected: Read Readme.md "Service user and sandbox" (the MemoryMax= sizing paragraph) against the verifier's measurements on a 4-CPU host with a 20 MB store (1 GET /list +77 MB; 4 concurrent GET /list +307 MB; 4 concurrent PATCH op_rs3_list +324 MB; both together +400 MB, about 20x the store). Either accept the "rough" rule as is, or reword the concurrency bound to count GET /list (actix workers) and op_rs3_list() (JS workers) separately, which tightens it to about MemoryMax / (1 + 8 x CPUs) in the worst case.
-result: issue (resolved by rewording, RS-7)
+result: pass
+resolution: reworded (RS-7); the old rule was too loose, see evidence
 source: operator (agent run on the owner's machine)
 evidence: "Measured 2026-12-01 on oc-bastion (aarch64, 4 CPUs, kernel 7.0.0-1017-oracle) with the cgroup's memory.current/memory.peak. Installed rs3 service (empty store): 5 MiB idle, about 35 MiB current / 43 MiB peak after about 1,000 PATCHes (nested op_rs3_patch and a 100k-element array), stable after the first few hundred. Hand-started release build of fdc0793 in its own user scope on 127.0.0.1:18470, stored data inserted in 256 KiB chunks (1 KiB values): 20 MB stored -> 32 MiB after insert; 1 GET /list peak 133 MiB; 4 concurrent GET /list peak 418 MiB; 4 concurrent PATCH op_rs3_list peak 445 MiB; 4 GET /list + 4 op_rs3_list at once peak 571 MiB, rising to 894 MiB after 10 such rounds (current stays about 655 MiB, the allocator keeps the memory); 50 MB stored -> the same sequence peaked at 1544 MiB, over the shipped 1G. So each concurrent full-store copy costs about 5x the stored data, GET /list and op_rs3_list count separately (2 x CPUs), and the old rule MemoryMax / (1 + 4 x CPUs) (about 60 MB on 1G/4 CPUs) was too loose. Readme.md and deploy/rs3.service now give: MemoryMax >= 10 MiB + 8 MiB x CPUs + stored data x (2 + 12 x CPUs), i.e. about 20 MB of data for 1G on 4 CPUs." (RS-7)
 
@@ -67,9 +68,9 @@ result: [pending]
 ## Summary
 
 total: 7
-passed: 2
+passed: 3
 issues: 0
-pending: 5
+pending: 4
 skipped: 0
 blocked: 0
 
