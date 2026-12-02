@@ -5,17 +5,12 @@ use std::time::Duration;
 
 use std::path::PathBuf;
 
-use super::network::RPC_TIMEOUT;
 use super::{BoxError, Node, REQUEST_DEADLINE, seal};
 use crate::goals::Goals;
 use crate::store::Command;
 
 /// How often the leader looks for goals without an owner.
 const TICK: Duration = Duration::from_millis(100);
-
-/// How long a peer may stay silent before the leader moves its goals elsewhere: well above the
-/// RPC timeout and the election timeout, so a slow but live peer keeps its goals.
-const SILENCE: Duration = RPC_TIMEOUT.saturating_mul(2);
 
 /// The voters left when exactly two of five are lost.
 fn survivors(voters: &[u64], lost: &[u64]) -> Option<BTreeSet<u64>> {
@@ -84,7 +79,7 @@ pub fn spawn(
                 .voter_ids()
                 .collect();
             shrink(&node, &voters, &node.lost_peers(shrink_after)).await;
-            let lost = node.lost_peers(SILENCE);
+            let lost = node.lost_peers(node.silence);
             let live: Vec<u64> = voters
                 .iter()
                 .copied()

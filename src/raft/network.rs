@@ -1,7 +1,7 @@
 //! The Raft network: JSON over HTTP POST to a peer's `/raft/*` routes.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use openraft::BasicNode;
 use openraft::error::Unreachable;
@@ -17,9 +17,6 @@ use super::TypeConfig;
 
 type Rpc<T, E = RaftError<u64>> = Result<T, RPCError<u64, BasicNode, E>>;
 
-/// How long a call to a peer may take.
-pub const RPC_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// When each peer last answered a call.
 pub type Heard = Arc<Mutex<HashMap<u64, Instant>>>;
 
@@ -31,10 +28,11 @@ pub struct Network {
 }
 
 impl Network {
-    pub fn new(connect_timeout: Duration) -> Result<Self, reqwest::Error> {
+    /// A client whose connect and call timeouts scale with the heartbeat.
+    pub fn new(heartbeat_ms: u64) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
-            .connect_timeout(connect_timeout)
-            .timeout(RPC_TIMEOUT)
+            .connect_timeout(super::connect_timeout(heartbeat_ms))
+            .timeout(super::rpc_timeout(heartbeat_ms))
             .build()?;
         Ok(Self {
             client,
@@ -147,6 +145,7 @@ impl RaftNetwork<TypeConfig> for Peer {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::time::Duration;
 
     use actix_web::{App, HttpServer, post};
     use openraft::Vote;
@@ -158,8 +157,21 @@ mod tests {
         "not json"
     }
 
+    #[post("/raft/vote")]
+    async fn slow_garbage() -> &'static str {
+        actix_web::rt::time::sleep(Duration::from_secs(3)).await;
+        "not json"
+    }
+
     async fn vote_error(addr: String) -> Box<RPCError<u64, BasicNode, RaftError<u64>>> {
-        let mut peer = Network::new(crate::raft::connect_timeout(crate::raft::HEARTBEAT_MS))
+        vote_error_with(addr, crate::raft::HEARTBEAT_MS).await
+    }
+
+    async fn vote_error_with(
+        addr: String,
+        heartbeat_ms: u64,
+    ) -> Box<RPCError<u64, BasicNode, RaftError<u64>>> {
+        let mut peer = Network::new(heartbeat_ms)
             .unwrap()
             .new_client(2, &BasicNode::new(addr))
             .await;
@@ -194,5 +206,25 @@ mod tests {
         let err = *vote_error(addr).await;
         handle.stop(false).await;
         assert!(matches!(err, RPCError::Network(_)), "{err}");
+    }
+
+    #[actix_web::test]
+    async fn a_peer_slower_than_the_call_timeout_is_unreachable_until_the_heartbeat_grows() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = HttpServer::new(|| App::new().service(slow_garbage))
+            .workers(2)
+            .listen(listener)
+            .unwrap()
+            .run();
+        let handle = server.handle();
+        actix_web::rt::spawn(server);
+        // The peer answers after 3 s: past the 2 s call timeout of the 50 ms default heartbeat,
+        // within the 4 s timeout of a 100 ms heartbeat, where its garbage answer arrives.
+        let fast = *vote_error_with(addr.clone(), 50).await;
+        let slow = *vote_error_with(addr, 100).await;
+        handle.stop(false).await;
+        assert!(matches!(fast, RPCError::Unreachable(_)), "{fast}");
+        assert!(matches!(slow, RPCError::Network(_)), "{slow}");
     }
 }
