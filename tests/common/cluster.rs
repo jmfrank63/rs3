@@ -106,6 +106,7 @@ impl Cluster {
         self.nodes[i] = None;
     }
 
+    #[cfg(unix)]
     fn signal(&self, i: usize, signal: &str) {
         let pid = self.node(i).child.id().to_string();
         let status = std::process::Command::new("kill")
@@ -116,12 +117,14 @@ impl Cluster {
     }
 
     /// Pause node `i` with SIGSTOP. Requests to it hang until `cont`.
+    #[cfg(unix)]
     pub fn stop(&mut self, i: usize) {
         self.signal(i, "-STOP");
         self.stopped.push(i);
     }
 
     /// Resume node `i` with SIGCONT.
+    #[cfg(unix)]
     pub fn cont(&mut self, i: usize) {
         self.signal(i, "-CONT");
         self.stopped.retain(|s| *s != i);

@@ -1,0 +1,8 @@
+# Files the build embeds keep LF on every OS: checker::hash() covers their bytes, so a
+# CRLF checkout (core.autocrlf=true on Windows) would give a different checker hash.
+checker/*.d.ts text eol=lf
+checker/*.json text eol=lf
+requests/*.js text eol=lf
+requests/*.txt text eol=lf
+# Shell scripts run under bash, which rejects CRLF.
+*.sh text eol=lf

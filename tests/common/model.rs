@@ -46,12 +46,18 @@ fn fetch(dir: &Path, (name, url, want): (&str, &str, &str)) -> PathBuf {
     path
 }
 
+/// The variable naming the user's home directory: Windows sets no `HOME` outside Git Bash.
+#[cfg(unix)]
+const HOME: &str = "HOME";
+#[cfg(windows)]
+const HOME: &str = "USERPROFILE";
+
 /// The (gguf, tokenizer) paths, in RS3_MODEL_DIR or ~/.cache/rs3/models.
 pub fn model_files() -> (PathBuf, PathBuf) {
     let dir = std::env::var_os("RS3_MODEL_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME").unwrap_or_default();
+            let home = std::env::var_os(HOME).unwrap_or_default();
             PathBuf::from(home).join(".cache/rs3/models")
         });
     (fetch(&dir, GGUF), fetch(&dir, TOKENIZER))
