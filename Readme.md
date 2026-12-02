@@ -7,6 +7,15 @@ value as JavaScript in an embedded V8 (deno_core), whose ops call back into the
 store. It started as a 2021 Birkbeck MSc Computer Science project and now
 builds on Rust 1.99.1 / edition 2024.
 
+rs3 has two layers. The basic layer is the key/value store with
+`PATCH /key/{key}` JavaScript (HTTP API, JavaScript ops, Limits). With
+`STORAGE.PATH` set, rs3 also keeps its data on disk and runs durable
+background jobs: goals, which generate text with a built-in or real model, run
+a stored script, or run a write-check-fix coding loop. It also provides
+sessions for the T3 Code (ACP) adapter, and with `CLUSTER.*` set, a 3- or
+5-node Raft cluster. The design is in
+[docs/distributed-design.md](docs/distributed-design.md).
+
 The original 2021 MSc version, including its multi-container deployment setup,
 is preserved at git tag `msc` (including its `Vagrantfile`). `aws/` and
 `experiments/` belong to that 2021 setup and are not maintained for the
@@ -49,10 +58,17 @@ In a second terminal:
 
 ```sh
 curl -s http://127.0.0.1:5000/
-cargo test --locked
+cargo test --locked -- --skip real_model
 ```
 
-The curl command prints `"Welcome to rs3"`.
+The curl command prints `"Welcome to rs3"`. The server also prints
+`warning: STORAGE.PATH is not set; data is kept in memory only` on stderr; set
+`STORAGE.PATH=data.redb` to keep data and to enable goals and sessions.
+
+`cargo test --locked -- --skip real_model` runs the fast tests. A plain
+`cargo test --locked` also runs the real-model tests, which first download the
+pinned Qwen3-0.6B files (several hundred MB, needs `curl`) into
+`RS3_MODEL_DIR` (default `~/.cache/rs3/models`).
 
 `SERVER.HOST` is not a valid shell variable name, so a bare
 `SERVER.HOST=127.0.0.1 SERVER.PORT=5000 cargo run` is not an assignment: bash
@@ -83,7 +99,11 @@ running out ends a coding goal `llm_error`. It stands in for the model and is re
 The names are
 case-insensitive (`SERVER.HOST`, `server.host` and `Server.Port` all work), but
 the dot is required: underscore names such as `SERVER_HOST` and `SERVER_PORT`
-are not read. Every other variable is ignored.
+are not read. `CLUSTER.SNAPSHOT_EVERY` (default 10000, must be positive) is
+how many log entries a node applies between snapshots. Every other variable is
+ignored by the server. Separately, `rs3 acp` reads `ACP_UNAVAILABLE_TIMEOUT`,
+the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
+`RUSTY_V8_ARCHIVE`/`RUSTY_V8_MIRROR`.
 
 - **Sources:** the process environment, and a dotenv file (`.env`) in the
   working directory or the nearest parent directory that has one. The
@@ -104,6 +124,12 @@ are not read. Every other variable is ignored.
   Shrinking is suspicion-based, because no timeout tells a slow node from a dead one, and it is
   permanent in this version: a shrunk cluster has three members and tolerates one failure. Keep the
   value well above any outage you want to ride out.
+  **PATCH is not replicated (known bug, RS-11):** in cluster mode,
+  `PATCH /key/{key}` runs on the node that receives it, and the writes its
+  ops make are applied to that node only; other nodes do not see them. To
+  change replicated data from JavaScript, run the script as a script goal
+  (`POST /goals` with `{"priority":0,"script":"<key>"}`), whose writes go
+  through the cluster.
 - **A broken dotenv file stops startup.** A line that does not parse, a file
   that starts with a UTF-8 byte order mark (BOM) or an unreadable file gives a
   line that starts with `error: invalid configuration: .env: ` and exit 1.
@@ -139,8 +165,10 @@ The JavaScript limits are not configuration; see [Limits](#limits).
 
 ## HTTP API
 
-Every success body is a JSON string (the legacy envelope kept from 2021) with
-`content-type: application/json`. The examples run one after the other on a
+Every success body of the key/value routes (`/`, `/ip`, `/insert`,
+`/key/{key}`, `/list`) is a JSON string (the legacy envelope kept from 2021)
+with `content-type: application/json`; the goal and session routes answer
+JSON objects. The examples run one after the other on a
 fresh server:
 
 ```sh
@@ -186,7 +214,7 @@ that holds `m`:
 
 Two request rules are unchanged since 2021: any Content-Type is accepted, and
 a body over 262144 bytes (256 KiB) gets 413 with the plain-text body
-`payload reached size limit` (exactly 262144 bytes is accepted). The body must
+`Payload reached size limit` (exactly 262144 bytes is accepted). The body must
 be UTF-8; a charset parameter is ignored.
 
 ### Errors
@@ -206,13 +234,20 @@ Errors from rs3 have `content-type: application/json` and the body
 | 422 | `js_depth_limit` | PATCH of `me` = `Deno.core.ops.op_rs3_patch("me")` | `{"error":"js_depth_limit","message":"PATCH nesting depth limit (4) exceeded: me -> me -> me -> me -> me"}` |
 | 504 | `js_timeout` | PATCH of `while(true){}` (answered after about 5 s) | `{"error":"js_timeout","message":"script exceeded the 5000 ms execution limit"}` |
 | 500 | `internal` | a fault in the JS host (taken from the code; it cannot be triggered on demand) | `{"error":"internal","message":"internal error"}` |
+| 409 | `turn_conflict` | `POST /sessions/{id}/turns` that skips a turn number or changes a recorded prompt | `{"error":"turn_conflict","message":"turn does not follow the session or its prompt differs from the recorded one"}` |
+| 503 | `goals_unavailable` | a goal or session route without `STORAGE.PATH` | `{"error":"goals_unavailable","message":"goals need a database; set STORAGE.PATH"}` |
+| 503 | `unavailable` | cluster: the write could not be committed or confirmed | message `unavailable` |
+| 503 | `no_quorum` | cluster: no leader or majority answered in time | message `no quorum` |
+| 503 | `outcome_unknown` | cluster: a write was handed on and not answered; it may still commit, so check before retrying | message `outcome unknown` |
+| 503 | `fragments_unavailable` | cluster: a sealed goal's output could not be rebuilt from enough fragments | message `fragments unavailable` |
 
 Two answers come from actix-web itself, not from rs3:
 
 | Status | Cause | Response |
 |--------|-------|----------|
-| 413 | request body over 262144 bytes | `payload reached size limit`, `content-type: text/plain; charset=utf-8` |
-| 404 | unknown route or method (`GET /nope`, `POST /`) | empty body |
+| 413 | request body over 262144 bytes | `Payload reached size limit`, `content-type: text/plain; charset=utf-8` |
+| 404 | unknown path (`GET /nope`) | empty body |
+| 405 | known path, wrong method (`POST /`, `PUT /key/x`) | empty body, with an `allow` header listing the methods |
 
 What a PATCH script can do, and the limits that produce 422 `js_depth_limit`
 and 504 `js_timeout`, are described in the JavaScript ops and Limits sections.
@@ -220,7 +255,7 @@ and 504 `js_timeout`, are described in the JavaScript ops and Limits sections.
 ## Goals
 
 A goal is a job that rs3 runs in the background and that survives a crash. It needs
-`STORAGE.PATH`; without it every goals route answers 503
+`STORAGE.PATH`; without it every goals route except `GET /goals/checker` answers 503
 `{"error":"goals_unavailable","message":"goals need a database; set STORAGE.PATH"}`.
 Up to `SCHEDULER.WORKERS` goals run at once, the highest `priority` first.
 
@@ -250,12 +285,21 @@ non-numeric id answers 404 `{"error":"not_found","message":"goal not found: 99"}
 {"status":"failed","output":null,"error":"js_error"}                             # script that threw
 ```
 
+A finished generation goal also returns `reason`: `budget` when it used all of `budget` tokens, or (real model
+only) `eos` when the model ended the text. In a cluster, `GET /goals/{id}` also returns `node`, the id of the node
+that owns the goal (or `null`).
+
 `status` is one of `queued`, `running`, `paused`, `done`, `failed` or `cancelled`. `output` is what is
 committed so far, so a running generation goal shows a growing prefix. `paused` means a worker
 was taken away from the goal and it waits to resume. When `status` is `failed`, `error` is
 `journal_corrupt` (the goal's log failed its checksum), `replay_diverged` (the script did not repeat what the
 log recorded), `js_error`, `js_timeout` or `storage_failure` (a worker hit a storage error; the goal resumes on the
 next start).
+
+**`GET /goals/generated`** answers 200 `{"generated":n}`, the tokens this node has sampled since it started.
+**`GET /goals/{id}/storage`** answers what this node holds of a goal's output: `{"holds":"full"}`,
+`{"holds":"fragment","index":…,"len":…,"data":…,"parity":…}` once only its share of the sealed output is left,
+or `{"holds":"none"}`.
 
 **`DELETE /goals/{id}`** cancels the goal durably and answers 200 with the same JSON as GET. It is idempotent:
 a second DELETE, or a DELETE of a goal that already ended, answers the same and keeps the status. The output committed
@@ -268,7 +312,8 @@ before the cancel stays readable:
 **Guarantee.** After `kill -9` and a restart, every goal resumes: generation goals produce the same
 output as an uninterrupted run, and each write a script goal makes to the store is applied once.
 `scripts/ci-smoke.sh` tests this on the release binary. Power loss is not covered by these tests.
-A script must be repeatable from its log: host clocks such as `Intl.DateTimeFormat` with no date are not,
+A script must be repeatable from its log: `Date.now()`, `new Date()`, `Math.random()` and
+`Intl.DateTimeFormat` with no date are not (use `op_rs3_now()` and `op_rs3_random()` instead),
 and a script that uses them fails visibly with `replay_diverged` instead of giving a different result.
 
 ## Real model
@@ -291,8 +336,7 @@ env SERVER.HOST=127.0.0.1 SERVER.PORT=5000 STORAGE.PATH=data.redb \
 curl -X POST localhost:5000/goals -d '{"priority":0,"budget":64,"seed":1,"prompt":"Say hello. /no_think"}'
 ```
 
-`GET /goals/{id}` also returns `reason` once the goal is done: `eos` when the model ended the text, `budget`
-when it used all of `budget` tokens. The context is capped at 4096 tokens (history, prompt and budget together);
+With the real model, `reason` can also be `eos` (see Goals). The context is capped at 4096 tokens (history, prompt and budget together);
 a turn over the cap is refused. For the same model file, seed and host, the output is the same after a crash,
 a failover or a rerun. A node whose model file differs from the one a goal was started with declines it; if only
 that node is left, the goal stays queued. `scripts/ci-smoke.sh` runs a real-model goal on a 3-node cluster, kills
@@ -305,7 +349,8 @@ A coding goal runs the write, type-check, run, fix loop as a durable goal, with 
 POST `/goals` with `{"kind":"code","task":"...","spec":"...","max_iterations":5,"seed":0,"budget":2048}`.
 Only `kind` and `task` are required (`task` must not be empty); `spec` defaults to empty, `max_iterations` to 5,
 `seed` to 0, `budget` (tokens per model call) to 2048, and `priority` to 0. `max_iterations` and `budget` must be at
-least 1, or the answer is 422 `invalid_input`.
+least 1, or the answer is 422 `invalid_input`. A node with neither `MODEL.REPLIES` nor `MODEL.PATH` refuses
+coding goals with 422 `invalid input: coding goals need MODEL.REPLIES or MODEL.PATH`.
 
 `GET /goals/{id}` returns `status`, `outcome` once the goal is done, and `iterations[]`. Each iteration has `prompt`,
 `reply`, `replies`, `files`, `diagnostics` (type errors), `checked`, `tests`, `logs`, `run` (`status` and `error`) and
@@ -363,18 +408,21 @@ once. The adapter advertises `/run` as a command.
 | -32002 | `turn_in_flight`: the session already has a running turn |
 | -32003 | `unknown_script`: `/run` named a key that does not exist |
 
-The adapter calls these routes, which you can also use directly. All answer 503 without `STORAGE.PATH`.
+The adapter calls these routes, which you can also use directly. All answer 503 `goals_unavailable` without `STORAGE.PATH`.
 
 - **`POST /sessions`** answers 201 `{"id":n}` once the session is durable.
-- **`POST /sessions/{id}/turns`** with `{"turn":n,"prompt":"..."}` answers 201 `{"goal":n}`. Resending the same
-  turn answers the same goal. A prompt starting `/run <key>` starts a script goal; a missing key answers 404 `not_found`.
+- **`POST /sessions/{id}/turns`** with `{"turn":n,"prompt":"..."}` answers 201 `{"goal":n}`. Turns are numbered
+  from 0, one after the other. Resending a recorded turn with the same prompt answers the same goal. A turn that
+  skips a number or changes a recorded prompt answers 409 `turn_conflict`, and an unknown session answers 404
+  `not_found`. A prompt starting `/run <key>` starts a script goal; a missing key answers 404 `not_found`
+  (`script not found: /run <key>`).
 - **`GET /sessions/{id}`** answers 200 `{"turns":[{"prompt":...,"goal":...}]}`, or 404.
 
 ## JavaScript ops
 
 `PATCH /key/{key}` runs the value stored under `key` as a JavaScript script on
 deno_core 0.413 (an embedded V8). The script runs on a dedicated JS worker
-thread, never on an HTTP worker. It reaches the store through five ops on
+thread, never on an HTTP worker. It reaches the store through seven ops on
 `Deno.core.ops`, for example `Deno.core.ops.op_rs3_get("k")`. There is no
 bootstrap call.
 
@@ -385,6 +433,8 @@ bootstrap call.
 | `Deno.core.ops.op_rs3_insert(json)` | a JSON object with string values, as a string (use `JSON.stringify(obj)`) | the compact echo, such as `{"k":"v"}` |
 | `Deno.core.ops.op_rs3_delete(key)` | the key | the value it held |
 | `Deno.core.ops.op_rs3_patch(key)` | the key | `String(result)` of that key's script, run in a fresh nested runtime |
+| `Deno.core.ops.op_rs3_now()` | none | the current time in milliseconds since the Unix epoch, as a decimal string; a script goal gets the same value again when it is replayed |
+| `Deno.core.ops.op_rs3_random()` | none | a random 64-bit unsigned integer as a decimal string; a script goal gets the same value again when it is replayed |
 
 Op errors are ordinary JavaScript exceptions that a script can catch. A
 missing key throws an `Error` with the message `key not found: <key>`; bad
@@ -458,7 +508,8 @@ value, or `JSON.stringify(..)` an object yourself.
 script can print lines that look like rs3's own output.
 `Deno.core.print(text, true)` writes an escaped line prefixed with
 `js stderr: ` to stderr; `Deno.core.print("x\ny", true)` gives
-`js stderr: "x\ny"`. Scripts are untrusted, and so is everything they print.
+`js stderr: "x\ny"`. `console.log(..)` also works and writes to the
+server's stdout. Scripts are untrusted, and so is everything they print.
 
 The full op contract (argument coercion, nested PATCH, error classes, stored
 scripts after upgrading) is in [docs/js-ops.md](docs/js-ops.md).
@@ -486,17 +537,19 @@ scripts after upgrading) is in [docs/js-ops.md](docs/js-ops.md).
   afterwards answers `"kept"`.
 - Other routes keep being answered while a script runs. Other PATCH requests
   run while a JS worker is free (there is one per available CPU); otherwise
-  they wait in the queue.
+  they wait in the queue. Script goals run on the same JS workers, so up to
+  `SCHEDULER.WORKERS` running script goals take workers away from PATCH
+  requests.
 - **There is no heap limit yet** (planned for v2). A script that allocates
   without bound can exhaust V8's heap and abort the whole process.
-- The store lives in memory, so every restart (including systemd's restart
-  after a crash) starts with an empty store.
+- Without `STORAGE.PATH` the store lives in memory, so every restart
+  (including systemd's restart after a crash) starts with an empty store. With
+  `STORAGE.PATH`, the data is loaded again at the next start.
 
 ## Behaviour changes
 
 Compared with the 2021 version (git tag `msc`):
 
-- **Fake budget turns answer `max_tokens`.** An ACP turn that uses its whole budget used to answer `end_turn`.
 - **`/list` is sorted and escaped.** Entries are sorted by key in byte order,
   and keys and values are JSON-escaped; the `" : "` spacing is kept. The `,]`
   quirk is gone (2021 listed entries in hash order, unescaped, and stripped
@@ -516,8 +569,9 @@ Compared with the 2021 version (git tag `msc`):
   504 `js_timeout` or 500 `internal` (2021 panicked on a script error).
 - **The depth limit and the timeout are new** (see Limits).
 - **Configuration is strict.** A malformed or BOM-prefixed dotenv file stops
-  startup, and only `SERVER.*` is read (2021 ignored dotenv errors and merged
-  every environment variable).
+  startup, and only the documented dotted keys (`SERVER.*`, `STORAGE.PATH`,
+  `SCHEDULER.*`, `MODEL.*`, `CHECKER.*`, `CLUSTER.*`) are read (2021 ignored
+  dotenv errors and merged every environment variable).
 - **Startup reports errors cleanly.** The banner prints only after a
   successful bind, and a startup failure is one `error:` line with exit 1
   (2021 printed the banner before binding and panicked on errors).
@@ -552,14 +606,21 @@ sudo systemctl enable --now rs3
 
 ### Configuration under systemd
 
-rs3 reads only `SERVER.HOST` and `SERVER.PORT`, but systemd ignores variable
-names that contain a dot. So `/etc/rs3/rs3.conf` holds `RS3_HOST` and
+The shipped unit passes only `SERVER.HOST` and `SERVER.PORT`, because systemd
+ignores variable names that contain a dot. So `/etc/rs3/rs3.conf` holds `RS3_HOST` and
 `RS3_PORT`, and the unit's `ExecStart` passes them to rs3 through env(1) as
 `SERVER.HOST` and `SERVER.PORT`. Edit them there, then run
 `sudo systemctl restart rs3`. Under the unit the working directory is `/`, so
 rs3 reads no dotenv (`.env`) file unless one exists at `/`. The environment
 wins over the values in such a file, but a malformed or unreadable `/.env`
 still stops startup.
+
+Because the unit sets no `STORAGE.PATH`, rs3 keeps its data in memory only:
+every restart empties it, and the goal and session routes (and so the T3 Code
+adapter) answer 503. To keep data, add `StateDirectory=rs3` to `[Service]` and
+add `STORAGE.PATH=/var/lib/rs3/rs3.redb` to the `env` arguments in
+`ExecStart` (not tested on a server yet). Other settings (`SCHEDULER.WORKERS`,
+`MODEL.*`, `CLUSTER.*`) also have dotted names, so pass them the same way.
 
 ### Service user and sandbox
 
@@ -631,7 +692,7 @@ sudo systemctl restart rs3
 ```
 
 `install` replaces the file, so it works while rs3 is running; `cp` fails with
-"Text file busy". A restart empties the in-memory store.
+"Text file busy". A restart empties the store when no `STORAGE.PATH` is set (the shipped unit sets none).
 
 If `deploy/rs3.service` changed, re-install it and run
 `sudo systemctl daemon-reload` before the restart. Do not re-install
@@ -651,6 +712,12 @@ does not check the `Host` header. Run rs3 only on a host where you trust all
 of them. The unit has commented-out `IPAddressDeny=`/`IPAddressAllow=` lines
 that keep it loopback-only even if `RS3_HOST` changes; a reverse proxy on the
 same host still connects over loopback.
+
+In cluster mode the nodes talk to each other over the same port through
+`/raft/*` routes (`append`, `vote`, `snapshot`, `forward`, `read_index`,
+`fragment/{id}`). These routes have no authentication either: anyone who can
+reach a node's port can take part in the cluster's protocol. Keep the peers
+on a private network.
 
 ### Troubleshooting
 
@@ -693,7 +760,7 @@ The systemd.unit documentation (systemd 255) says: "systemctl reset-failed
 will cause the restart rate counter for a service to be flushed".
 
 A crash (for example heap exhaustion, which has no limit yet, or an OOM kill
-at `MemoryMax=`) restarts rs3 after 2 s with an empty store. Repeated crashes
+at `MemoryMax=`) restarts rs3 after 2 s (with an empty store, unless `STORAGE.PATH` is set). Repeated crashes
 hit the same start limit. Because any client can trigger such a crash, a
 client that crashes rs3 about six times within 60 s takes it down until an
 operator runs the two commands above.
@@ -706,7 +773,8 @@ These are the checks CI runs, in the order a contributor runs them locally
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo test --locked -- --skip real_model
+cargo test --locked -- real_model
 cargo build --release --locked
 bash scripts/ci-guards.sh
 bash scripts/ci-smoke.sh
@@ -723,9 +791,11 @@ Also run the guard self-test locally; CI does not run it:
 bash scripts/test-ci-guards.sh
 ```
 
-CI is a single job in `.github/workflows/ci.yml` on GitHub's `ubuntu-26.04`
-x86_64 runner. It runs the repo guards, `cargo fmt --check`, clippy, the
-tests, the release build and the release smoke. The release smoke exercises
+CI in `.github/workflows/ci.yml` runs two parallel jobs on GitHub's
+`ubuntu-26.04` x86_64 runner. `ci` runs the repo guards, `cargo fmt --check`,
+clippy and the tests except the real-model ones (`-- --skip real_model`).
+`model` runs the real-model tests (`-- real_model`), the release build and the
+release smoke. The release smoke exercises
 the protected V8 platform, which matters on x86_64 CPUs with memory
 protection keys. The guards reject lint suppression, ignored tests, legacy op
 syntax and a second v8 in the dependency graph. `scripts/check-workflow.py`
