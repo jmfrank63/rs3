@@ -4,9 +4,9 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use std::process::Output;
     #[cfg(unix)]
     use std::process::Command;
+    use std::process::Output;
 
     use crate::common::{Server, TempDir, rs3};
 
