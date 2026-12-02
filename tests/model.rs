@@ -6,7 +6,7 @@ mod common;
 mod model;
 
 #[cfg(test)]
-mod tests {
+mod real_model {
     use std::io::Read;
     use std::time::{Duration, Instant};
 

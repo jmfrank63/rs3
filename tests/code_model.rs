@@ -7,7 +7,7 @@ mod common;
 mod model;
 
 #[cfg(test)]
-mod tests {
+mod real_model {
     use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};

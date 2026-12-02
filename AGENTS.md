@@ -43,6 +43,9 @@ run that is cut off leaves a mutant in the source. If one is left, `git checkout
 
 - Linux x64, Rust 1.99.1 pinned by `rust-toolchain.toml`. Always pass `--locked` once `Cargo.lock` is updated.
 - `scripts/ci-smoke.sh` tests the release binary end to end, and needs `cargo build --release --locked` first.
+- A test that loads the real model (`tests/common/model.rs`) goes in a module named `real_model`. CI runs those tests
+  in a separate parallel job (`cargo test --locked -- real_model`) and skips them in the main job
+  (`-- --skip real_model`), so no other test name may contain `real_model`.
 - Never kill processes by name: no `pkill`, `killall` or `pgrep | xargs kill`. Other checkouts on this machine run
   `rs3`, `cargo test` and `cargo-mutants` at the same time, and a kill by name stops their gates. Kill only PIDs you
   started yourself.

@@ -280,9 +280,9 @@ expect_fail g 'runs-on ubuntu-26.04-arm' \
 expect_fail g 'guards run line deleted' \
   "sed -i '/run: bash scripts\/ci-guards.sh/d' $WF && ! grep -q 'run: bash scripts/ci-guards.sh' $WF"
 expect_fail g 'cargo test with a single-thread flag appended' \
-  "sed -i 's/run: cargo test --locked\$/run: cargo test --locked -- --test-threads=1/' $WF && grep -q 'threads=1' $WF"
-expect_fail g 'push.branches filter' \
-  "sed -i 's/^  push:\$/  push:\n    branches: [main]/' $WF && grep -q 'branches: \[main\]' $WF"
+  "sed -i 's/run: cargo test --locked -- --skip real_model\$/run: cargo test --locked -- --test-threads=1/' $WF && grep -q 'threads=1' $WF"
+expect_fail g 'push.branches filter removed (every PR commit runs twice again, RS-3)' \
+  "sed -i '/^    branches:\$/d; /^      - main\$/d' $WF && ! grep -q '^      - main' $WF"
 expect_fail g 'permissions block removed' \
   "sed -i '/^permissions:\$/d; /^  contents: read\$/d' $WF && ! grep -q '^permissions' $WF"
 expect_fail g 'if: false on the clippy step' \
@@ -312,14 +312,14 @@ expect_wf_fail 'rust-cache save-if: true (every branch saves again, RS-3)' \
   "sed -i \"s|^          save-if: .*\$|          save-if: true|\" $WF && grep -qx '          save-if: true' $WF" \
   "Swatinem/rust-cache@v2 needs save-if"
 expect_wf_fail 'working-directory: experiments/hashring on the cargo test step' \
-  "sed -i 's|^        run: cargo test --locked\$|        run: cargo test --locked\n        working-directory: experiments/hashring|' $WF && grep -q 'working-directory' $WF" \
+  "sed -i 's|^        run: cargo test --locked -- --skip real_model\$|        run: cargo test --locked -- --skip real_model\n        working-directory: experiments/hashring|' $WF && grep -q 'working-directory' $WF" \
   "unexpected keys ['working-directory']"
 expect_wf_fail 'job-level permissions: write-all' \
   "sed -i 's/^    timeout-minutes: 45\$/    timeout-minutes: 45\n    permissions: write-all/' $WF && grep -q 'permissions: write-all' $WF" \
-  "job: unexpected keys ['permissions']"
+  "job ci: unexpected keys ['permissions']"
 expect_wf_fail 'job-level container image' \
   "sed -i 's/^    timeout-minutes: 45\$/    timeout-minutes: 45\n    container: rust:1.99.1/' $WF && grep -q 'container: rust' $WF" \
-  "job: unexpected keys ['container']"
+  "job ci: unexpected keys ['container']"
 expect_wf_fail "pull_request paths-ignore: ['**']" \
   "sed -i \"s/^  pull_request:\\\$/  pull_request:\n    paths-ignore: ['**']/\" $WF && grep -q 'paths-ignore' $WF" \
   'pull_request trigger must not be filtered'
@@ -329,6 +329,27 @@ expect_wf_fail 'pull_request types: [closed]' \
 expect_wf_fail 'extra pull_request_target trigger' \
   "sed -i 's/^  workflow_dispatch:\$/  workflow_dispatch:\n  pull_request_target:/' $WF && grep -q 'pull_request_target' $WF" \
   "unexpected triggers ['pull_request_target']"
+expect_wf_fail 'push branches: main and dev' \
+  "sed -i 's/^      - main\$/      - main\n      - dev/' $WF && grep -qx '      - dev' $WF" \
+  "push trigger must be exactly {'branches': ['main']}"
+expect_wf_fail 'push branches filter removed' \
+  "sed -i '/^    branches:\$/d; /^      - main\$/d' $WF && ! grep -q '^      - main' $WF" \
+  "push trigger must be exactly"
+expect_wf_fail 'ci job skips more than the real-model tests (RS-3)' \
+  "sed -i 's/^        run: cargo test --locked -- --skip real_model\$/        run: cargo test --locked -- --skip real/' $WF && grep -qx '        run: cargo test --locked -- --skip real' $WF" \
+  "job ci: missing run step: 'cargo test --locked -- --skip real_model'"
+expect_wf_fail 'model job runs only part of the real-model tests (RS-3)' \
+  "sed -i 's/^        run: cargo test --locked -- real_model\$/        run: cargo test --locked -- real_model::engine/' $WF && grep -q 'real_model::engine' $WF" \
+  "job model: missing run step: 'cargo test --locked -- real_model'"
+expect_wf_fail 'release smoke dropped from the model job' \
+  "sed -i '/^      - name: Release smoke\$/d; /^        run: bash scripts\/ci-smoke.sh\$/d' $WF && ! grep -q 'ci-smoke' $WF" \
+  "job model: missing run step: 'bash scripts/ci-smoke.sh'"
+expect_wf_fail 'model job renamed (no longer the second job)' \
+  "sed -i 's/^  model:\$/  models:/' $WF && grep -qx '  models:' $WF" \
+  "exactly the jobs ['ci', 'model'] expected"
+expect_wf_fail 'model job without save-if (branch runs save again, RS-3)' \
+  "python3 -c 'import sys; p=sys.argv[1]; s=open(p).read(); i=s.rindex(\"        with:\\n          save-if:\"); j=s.index(\"\\n\", s.index(\"save-if:\", i)); open(p,\"w\").write(s[:i]+s[j+1:])' $WF && test \$(grep -c 'save-if' $WF) -eq 1" \
+  "job model: Swatinem/rust-cache@v2 needs save-if"
 expect_wf_fail 'constant concurrency group: ci' \
   "sed -i 's/^  group: ci-\${{ github\.ref }}\$/  group: ci/' $WF && grep -qx '  group: ci' $WF" \
   "concurrency group must be 'ci-\${{ github.ref }}', got 'ci'"
@@ -349,10 +370,10 @@ expect_fail_ci g 'clippy with -- -D warnings dropped' \
   "sed -i 's/^        run: cargo clippy --all-targets --locked -- -D warnings\$/        run: cargo clippy --all-targets --locked/' $WF && grep -qx '        run: cargo clippy --all-targets --locked' $WF" \
   "$LINES"
 expect_fail_ci g 'cargo test --locked || true' \
-  "sed -i 's/^        run: cargo test --locked\$/        run: cargo test --locked || true/' $WF && grep -q 'locked || true' $WF" \
+  "sed -i 's/^        run: cargo test --locked -- --skip real_model\$/        run: cargo test --locked -- --skip real_model || true/' $WF && grep -q 'real_model || true' $WF" \
   "$LINES"
 expect_fail_ci g 'cargo test with a single-thread flag appended' \
-  "sed -i 's/^        run: cargo test --locked\$/        run: cargo test --locked -- --test-threads=1/' $WF && grep -q 'threads=1' $WF" \
+  "sed -i 's/^        run: cargo test --locked -- --skip real_model\$/        run: cargo test --locked -- --skip real_model --test-threads=1/' $WF && grep -q 'threads=1' $WF" \
   "$LINES"
 expect_fail_ci g 'shell: sh on the fmt step' \
   "sed -i 's/^      - name: cargo fmt --check\$/      - name: cargo fmt --check\n        shell: sh/' $WF && grep -q '^        shell: sh' $WF" \
@@ -390,7 +411,7 @@ printf '\n      - name: Echo title\n        run: |\n          echo "${{\tgithub.
 SNIP
 )" 'non-printable or non-ASCII characters'
 expect_fail_ci g 'working-directory on the cargo test step' \
-  "sed -i 's|^        run: cargo test --locked\$|        run: cargo test --locked\n        working-directory: experiments/hashring|' $WF && grep -q 'working-directory' $WF" \
+  "sed -i 's|^        run: cargo test --locked -- --skip real_model\$|        run: cargo test --locked -- --skip real_model\n        working-directory: experiments/hashring|' $WF && grep -q 'working-directory' $WF" \
   "$LINES"
 expect_fail_ci g 'job-level permissions: write-all' \
   "sed -i 's/^    timeout-minutes: 45\$/    timeout-minutes: 45\n    permissions: write-all/' $WF && grep -q 'permissions: write-all' $WF" \
@@ -414,7 +435,7 @@ expect_fail_ci g 'permissions: { contents: write } (flow mapping)' \
   "sed -i '/^  contents: read\$/d; s/^permissions:\$/permissions: { contents: write }/' $WF && grep -q '^permissions: { contents: write }' $WF" \
   "$LINES"
 expect_fail_ci g 'push: { branches: [main] } (flow mapping)' \
-  "sed -i 's/^  push:\$/  push: { branches: [main] }/' $WF && grep -q '^  push: { branches: \[main\] }' $WF" \
+  "sed -i '/^    branches:\$/d; /^      - main\$/d; s/^  push:\$/  push: { branches: [main] }/' $WF && grep -q '^  push: { branches: \[main\] }' $WF" \
   "$LINES"
 expect_fail_ci g 'constant concurrency group: ci' \
   "sed -i 's/^  group: ci-\${{ github\.ref }}\$/  group: ci/' $WF && grep -qx '  group: ci' $WF" \
