@@ -4,10 +4,14 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use std::process::{Command, Output};
+    use std::process::Output;
+    #[cfg(unix)]
+    use std::process::Command;
 
     use crate::common::{Server, TempDir, rs3};
 
+    // Unix only: the silent child is `sh`, and its liveness is read from /proc.
+    #[cfg(unix)]
     #[test]
     fn a_node_that_never_prints_its_banner_fails_the_start_and_leaves_no_child() {
         let dir = TempDir::new("silent");
@@ -54,6 +58,8 @@ mod tests {
         assert_eq!(server.request("GET", "/list", ""), r#""[]""#);
     }
 
+    // Unix only: Windows has no SIGTERM to send to one child process.
+    #[cfg(unix)]
     #[test]
     fn sigterm_shuts_down_gracefully_with_exit_0() {
         let dir = TempDir::new("sigterm");
