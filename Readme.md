@@ -146,6 +146,11 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
   Shrinking is suspicion-based, because no timeout tells a slow node from a dead one, and it is
   permanent in this version: a shrunk cluster has three members and tolerates one failure. Keep the
   value well above any outage you want to ride out.
+  `CLUSTER.HEARTBEAT_MS` (default 50, must be positive) is how often the leader sends heartbeats.
+  A follower that hears none for 3 to 6 heartbeats starts an election, and a node gives up a
+  connection to a peer after 6 heartbeats. The default suits a local network. Across a wide-area
+  network, set it on every node to at least the round-trip time between the nodes, e.g. 500 for a
+  150–600 ms path. A larger value makes a failover slower.
   **PATCH is not replicated (known bug, RS-11):** in cluster mode,
   `PATCH /key/{key}` runs on the node that receives it, and the writes its
   ops make are applied to that node only; other nodes do not see them. To

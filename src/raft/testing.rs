@@ -201,9 +201,16 @@ impl Cluster {
         store: Store,
     ) -> (Arc<Node>, ServerHandle, Goals) {
         let node = Arc::new(
-            Node::start(id, &self.config, db.clone(), store.clone(), SNAPSHOT_EVERY)
-                .await
-                .unwrap(),
+            Node::start(
+                id,
+                &self.config,
+                db.clone(),
+                store.clone(),
+                SNAPSHOT_EVERY,
+                super::HEARTBEAT_MS,
+            )
+            .await
+            .unwrap(),
         );
         let goals = Goals::open_in_cluster(db, RATE, id, &store).unwrap();
         goals.enable_scripts(store.clone(), crate::js::test_executor());
