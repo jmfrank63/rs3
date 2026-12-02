@@ -8,8 +8,9 @@ store. It started as a 2021 Birkbeck MSc Computer Science project and now
 builds on Rust 1.99.1 / edition 2024.
 
 The original 2021 MSc version, including its multi-container deployment setup,
-is preserved at git tag `msc`. `Vagrantfile`, `aws/` and `experiments/` belong
-to that 2021 setup and are not maintained for the current version.
+is preserved at git tag `msc` (including its `Vagrantfile`). `aws/` and
+`experiments/` belong to that 2021 setup and are not maintained for the
+current version.
 
 ## Requirements
 

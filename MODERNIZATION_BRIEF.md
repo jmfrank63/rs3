@@ -69,7 +69,7 @@ Requirements:
    (Re-scoped on 2026-10-21; see `.planning/PROJECT.md` Key Decisions.)
 10. Update `Readme.md` for the new toolchain, run instructions, and new JS op syntax.
 
-Out of scope for this milestone (leave untouched): `experiments/`, `aws/`, `Vagrantfile`
+Out of scope for this milestone (leave untouched): `experiments/`, `aws/`, `Vagrantfile` (deleted later, on 2026-12-01: RS-10)
 — except where they directly reference the Rust version and changing that is trivial.
 
 ## Future direction (NOT this milestone — but don't paint us into a corner)
