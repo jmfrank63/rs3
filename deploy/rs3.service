@@ -4,7 +4,8 @@ Description=rs3 key/value store with embedded JavaScript
 Documentation=https://github.com/jmfrank63/rs3
 After=network-online.target
 Wants=network-online.target
-# Give up after 5 failed starts in 60 s (a broken /etc/rs3/rs3.conf), instead
+# Give up after 5 starts in 60 s (systemd counts every start, not only failed
+# ones; typically a broken /etc/rs3/rs3.conf), instead
 # of restarting every 2 s forever.
 StartLimitIntervalSec=60
 StartLimitBurst=5
