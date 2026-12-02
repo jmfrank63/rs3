@@ -42,10 +42,17 @@ const KEEP_LOG: u64 = 10;
 /// this stays well inside the 2 MiB body limit of the snapshot route.
 const SNAPSHOT_CHUNK: u64 = 256 * 1024;
 
-/// openraft's defaults already give a 50 ms heartbeat and 150-300 ms elections (a test pins
-/// them); a snapshot every `snapshot_every` entries lets the log be purged.
-pub fn config(snapshot_every: u64) -> Result<Config, BoxError> {
+/// Milliseconds between heartbeats unless `CLUSTER.HEARTBEAT_MS` says otherwise: openraft's
+/// default, which suits a local network.
+pub const HEARTBEAT_MS: u64 = 50;
+
+/// Elections wait 3 to 6 heartbeats, as openraft's defaults do (a test pins them); a snapshot
+/// every `snapshot_every` entries lets the log be purged.
+pub fn config(snapshot_every: u64, heartbeat_ms: u64) -> Result<Config, BoxError> {
     Config {
+        heartbeat_interval: heartbeat_ms,
+        election_timeout_min: 3 * heartbeat_ms,
+        election_timeout_max: 6 * heartbeat_ms,
         snapshot_policy: SnapshotPolicy::LogsSinceLast(snapshot_every),
         max_in_snapshot_log_to_keep: KEEP_LOG,
         snapshot_max_chunk_size: SNAPSHOT_CHUNK,
@@ -53,6 +60,11 @@ pub fn config(snapshot_every: u64) -> Result<Config, BoxError> {
     }
     .validate()
     .map_err(BoxError::from)
+}
+
+/// How long a node waits for a TCP connection to a peer: 6 heartbeats, the longest election wait.
+pub fn connect_timeout(heartbeat_ms: u64) -> Duration {
+    Duration::from_millis(6 * heartbeat_ms)
 }
 
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -152,12 +164,13 @@ impl Node {
         db: Arc<redb::Database>,
         store: Store,
         snapshot_every: u64,
+        heartbeat_ms: u64,
     ) -> Result<Self, BoxError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .thread_name("rs3-raft")
             .enable_all()
             .build()?;
-        let network = network::Network::new()?;
+        let network = network::Network::new(connect_timeout(heartbeat_ms))?;
         let started = runtime.spawn(Self::boot(
             id,
             members.clone(),
@@ -165,6 +178,7 @@ impl Node {
             store,
             network.clone(),
             snapshot_every,
+            heartbeat_ms,
         ));
         match started.await {
             Ok(Ok(raft)) => Ok(Self {
@@ -192,8 +206,9 @@ impl Node {
         store: Store,
         network: network::Network,
         snapshot_every: u64,
+        heartbeat_ms: u64,
     ) -> Result<Raft<TypeConfig>, BoxError> {
-        let config = Arc::new(config(snapshot_every)?);
+        let config = Arc::new(config(snapshot_every, heartbeat_ms)?);
         let (log, sm) = (RedbLog::new(db.clone())?, RedbStateMachine::new(db, store)?);
         let members: BTreeMap<u64, BasicNode> = members
             .iter()
@@ -450,7 +465,7 @@ mod tests {
 
     async fn start(path: &Path) -> Node {
         let (store, log, sm) = storage(path);
-        let config = Arc::new(config(super::testing::SNAPSHOT_EVERY).unwrap());
+        let config = Arc::new(config(super::testing::SNAPSHOT_EVERY, super::HEARTBEAT_MS).unwrap());
         let raft = Raft::new(1, config, NoNetwork, log.clone(), sm.clone())
             .await
             .unwrap();
@@ -498,7 +513,7 @@ mod tests {
 
     #[test]
     fn the_config_uses_fast_elections_and_snapshots_and_purges_the_log() {
-        let c = config(7).unwrap();
+        let c = config(7, super::HEARTBEAT_MS).unwrap();
         assert_eq!(
             (
                 c.heartbeat_interval,
@@ -512,6 +527,24 @@ mod tests {
             SnapshotPolicy::LogsSinceLast(7)
         ));
         assert_eq!(c.max_in_snapshot_log_to_keep, super::KEEP_LOG);
+        assert_eq!(
+            super::connect_timeout(super::HEARTBEAT_MS),
+            Duration::from_millis(300)
+        );
+    }
+
+    #[test]
+    fn a_slower_heartbeat_scales_the_elections_and_the_connect_timeout() {
+        let c = config(7, 500).unwrap();
+        assert_eq!(
+            (
+                c.heartbeat_interval,
+                c.election_timeout_min,
+                c.election_timeout_max
+            ),
+            (500, 1500, 3000)
+        );
+        assert_eq!(super::connect_timeout(500), Duration::from_secs(3));
     }
 
     #[actix_web::test]
