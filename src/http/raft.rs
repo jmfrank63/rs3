@@ -122,8 +122,10 @@ mod tests {
             &members,
             db.clone(),
             Store::durable(db).unwrap(),
-            crate::raft::testing::SNAPSHOT_EVERY,
-            crate::raft::HEARTBEAT_MS,
+            crate::raft::Tuning {
+                snapshot_every: crate::raft::testing::SNAPSHOT_EVERY,
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -152,8 +154,10 @@ mod tests {
             &members,
             db.clone(),
             Store::durable(db).unwrap(),
-            crate::raft::testing::SNAPSHOT_EVERY,
-            crate::raft::HEARTBEAT_MS,
+            crate::raft::Tuning {
+                snapshot_every: crate::raft::testing::SNAPSHOT_EVERY,
+                ..Default::default()
+            },
         )
         .await
         .unwrap();

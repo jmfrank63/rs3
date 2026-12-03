@@ -46,14 +46,40 @@ const SNAPSHOT_CHUNK: u64 = 256 * 1024;
 /// default, which suits a local network.
 pub const HEARTBEAT_MS: u64 = 50;
 
+/// Log entries per append unless `CLUSTER.MAX_PAYLOAD_ENTRIES` says otherwise: openraft's default.
+pub const MAX_PAYLOAD_ENTRIES: u64 = 300;
+
+/// The settings a node's Raft runs with (`CLUSTER.SNAPSHOT_EVERY`, `CLUSTER.HEARTBEAT_MS` and
+/// `CLUSTER.MAX_PAYLOAD_ENTRIES`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tuning {
+    pub snapshot_every: u64,
+    pub heartbeat_ms: u64,
+    pub max_payload_entries: u64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            snapshot_every: 10_000,
+            heartbeat_ms: HEARTBEAT_MS,
+            max_payload_entries: MAX_PAYLOAD_ENTRIES,
+        }
+    }
+}
+
 /// Elections wait 3 to 6 heartbeats, as openraft's defaults do (a test pins them); a snapshot
-/// every `snapshot_every` entries lets the log be purged.
-pub fn config(snapshot_every: u64, heartbeat_ms: u64) -> Result<Config, BoxError> {
+/// every `snapshot_every` entries lets the log be purged. openraft gives one append one heartbeat
+/// and one snapshot segment 4 heartbeats (200 ms by default, its own default), so on a slow link a
+/// larger heartbeat and fewer entries per append let a lagging follower catch up.
+pub fn config(t: &Tuning) -> Result<Config, BoxError> {
     Config {
-        heartbeat_interval: heartbeat_ms,
-        election_timeout_min: 3 * heartbeat_ms,
-        election_timeout_max: 6 * heartbeat_ms,
-        snapshot_policy: SnapshotPolicy::LogsSinceLast(snapshot_every),
+        heartbeat_interval: t.heartbeat_ms,
+        election_timeout_min: 3 * t.heartbeat_ms,
+        election_timeout_max: 6 * t.heartbeat_ms,
+        max_payload_entries: t.max_payload_entries,
+        install_snapshot_timeout: 4 * t.heartbeat_ms,
+        snapshot_policy: SnapshotPolicy::LogsSinceLast(t.snapshot_every),
         max_in_snapshot_log_to_keep: KEEP_LOG,
         snapshot_max_chunk_size: SNAPSHOT_CHUNK,
         ..Config::default()
@@ -117,14 +143,17 @@ pub struct Written {
 }
 
 /// How long a request keeps looking for a leader and a quorum before it answers `NoQuorum`,
-/// or `OutcomeUnknown` once its write was handed on and not answered.
-pub(crate) const REQUEST_DEADLINE: Duration = Duration::from_secs(3);
+/// or `OutcomeUnknown` once its write was handed on and not answered: 60 heartbeats, 3 s by default.
+pub fn request_deadline(heartbeat_ms: u64) -> Duration {
+    Duration::from_millis(60 * heartbeat_ms)
+}
 /// The pause before a request retries after finding no leader.
 const RETRY_PAUSE: Duration = Duration::from_millis(40);
 
 /// Run `attempt` until it gives an answer other than "no leader yet", within the deadline.
 /// `sent` says the attempt handed a write on, so the deadline cannot tell whether it committed.
 async fn bounded<T, F: Future<Output = Result<T, ClusterError>>>(
+    deadline: Duration,
     sent: &AtomicBool,
     attempt: impl Fn() -> F,
 ) -> Result<T, ClusterError> {
@@ -139,7 +168,7 @@ async fn bounded<T, F: Future<Output = Result<T, ClusterError>>>(
             }
         }
     };
-    tokio::time::timeout(REQUEST_DEADLINE, retrying)
+    tokio::time::timeout(deadline, retrying)
         .await
         .unwrap_or_else(|_| {
             Err(if sent.load(Ordering::SeqCst) {
@@ -162,6 +191,8 @@ pub struct Node {
     /// How long a peer may stay silent before the leader moves its goals elsewhere: two call
     /// timeouts, well above the election timeout, so a slow but live peer keeps its goals.
     pub(crate) silence: Duration,
+    /// How long a request or a membership change may wait for a leader and a quorum.
+    pub(crate) deadline: Duration,
 }
 
 impl Node {
@@ -172,9 +203,9 @@ impl Node {
         members: &BTreeMap<u64, String>,
         db: Arc<redb::Database>,
         store: Store,
-        snapshot_every: u64,
-        heartbeat_ms: u64,
+        tuning: Tuning,
     ) -> Result<Self, BoxError> {
+        let heartbeat_ms = tuning.heartbeat_ms;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .thread_name("rs3-raft")
             .enable_all()
@@ -186,8 +217,7 @@ impl Node {
             db,
             store,
             network.clone(),
-            snapshot_every,
-            heartbeat_ms,
+            tuning,
         ));
         match started.await {
             Ok(Ok(raft)) => Ok(Self {
@@ -197,6 +227,7 @@ impl Node {
                 heard: network.heard,
                 led_since: Default::default(),
                 silence: 2 * rpc_timeout(heartbeat_ms),
+                deadline: request_deadline(heartbeat_ms),
             }),
             Ok(Err(e)) => Self::fail(runtime, e),
             Err(e) => Self::fail(runtime, e.into()),
@@ -215,10 +246,9 @@ impl Node {
         db: Arc<redb::Database>,
         store: Store,
         network: network::Network,
-        snapshot_every: u64,
-        heartbeat_ms: u64,
+        tuning: Tuning,
     ) -> Result<Raft<TypeConfig>, BoxError> {
-        let config = Arc::new(config(snapshot_every, heartbeat_ms)?);
+        let config = Arc::new(config(&tuning)?);
         let (log, sm) = (RedbLog::new(db.clone())?, RedbStateMachine::new(db, store)?);
         let members: BTreeMap<u64, BasicNode> = members
             .iter()
@@ -234,7 +264,7 @@ impl Node {
     /// Commit `cmd` through the leader, wherever it runs, and return once this node has applied it.
     pub async fn propose(&self, cmd: Command) -> Result<Reply, ClusterError> {
         let sent = AtomicBool::new(false);
-        bounded(&sent, || async {
+        bounded(self.deadline, &sent, || async {
             let written = match self.write_marking(cmd.clone(), &sent).await {
                 Err(ClusterError::NotLeader(leader)) => {
                     sent.store(true, Ordering::SeqCst);
@@ -281,7 +311,7 @@ impl Node {
 
     /// Wait until this node has applied every write committed before this call.
     pub async fn read_barrier(&self) -> Result<(), ClusterError> {
-        bounded(&AtomicBool::new(false), || async {
+        bounded(self.deadline, &AtomicBool::new(false), || async {
             let index = match self.read_index().await {
                 Err(ClusterError::NotLeader(leader)) => self.ask(leader, "read_index", &()).await?,
                 done => done?,
@@ -475,7 +505,13 @@ mod tests {
 
     async fn start(path: &Path) -> Node {
         let (store, log, sm) = storage(path);
-        let config = Arc::new(config(super::testing::SNAPSHOT_EVERY, super::HEARTBEAT_MS).unwrap());
+        let config = Arc::new(
+            config(&super::Tuning {
+                snapshot_every: super::testing::SNAPSHOT_EVERY,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
         let raft = Raft::new(1, config, NoNetwork, log.clone(), sm.clone())
             .await
             .unwrap();
@@ -523,7 +559,11 @@ mod tests {
 
     #[test]
     fn the_config_uses_fast_elections_and_snapshots_and_purges_the_log() {
-        let c = config(7, super::HEARTBEAT_MS).unwrap();
+        let c = config(&super::Tuning {
+            snapshot_every: 7,
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(
             (
                 c.heartbeat_interval,
@@ -545,11 +585,40 @@ mod tests {
             super::rpc_timeout(super::HEARTBEAT_MS),
             Duration::from_secs(2)
         );
+        // openraft's own defaults: 300 entries per append, 200 ms for a snapshot segment.
+        assert_eq!(
+            (c.max_payload_entries, c.install_snapshot_timeout),
+            (300, 200)
+        );
+        assert_eq!(
+            super::request_deadline(super::HEARTBEAT_MS),
+            Duration::from_secs(3)
+        );
+    }
+
+    #[test]
+    fn a_slow_link_gets_small_appends_and_longer_snapshot_and_request_deadlines() {
+        let c = config(&super::Tuning {
+            snapshot_every: 7,
+            heartbeat_ms: 500,
+            max_payload_entries: 20,
+        })
+        .unwrap();
+        assert_eq!(
+            (c.max_payload_entries, c.install_snapshot_timeout),
+            (20, 2000)
+        );
+        assert_eq!(super::request_deadline(500), Duration::from_secs(30));
     }
 
     #[test]
     fn a_slower_heartbeat_scales_the_elections_and_the_connect_timeout() {
-        let c = config(7, 500).unwrap();
+        let c = config(&super::Tuning {
+            snapshot_every: 7,
+            heartbeat_ms: 500,
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(
             (
                 c.heartbeat_interval,

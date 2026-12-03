@@ -55,8 +55,11 @@ async fn start_cluster(
         &members,
         db,
         store.clone(),
-        cluster.snapshot_every,
-        cluster.heartbeat_ms,
+        rs3::raft::Tuning {
+            snapshot_every: cluster.snapshot_every,
+            heartbeat_ms: cluster.heartbeat_ms,
+            max_payload_entries: cluster.max_payload_entries,
+        },
     )
     .await
     .map(|node| Some(Arc::new(node)))

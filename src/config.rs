@@ -21,7 +21,7 @@ use config::{Config, ConfigError, Environment};
 use serde::Deserialize;
 
 /// The only configuration keys read from the dotenv file and the environment.
-const CONFIG_KEYS: [&str; 17] = [
+const CONFIG_KEYS: [&str; 18] = [
     "server.host",
     "server.port",
     "storage.path",
@@ -39,6 +39,7 @@ const CONFIG_KEYS: [&str; 17] = [
     "cluster.snapshot_every",
     "cluster.shrink_after",
     "cluster.heartbeat_ms",
+    "cluster.max_payload_entries",
 ];
 
 /// Address the HTTP server binds to.
@@ -128,6 +129,8 @@ pub struct ClusterSettings {
     pub shrink_after: Duration,
     /// Milliseconds between leader heartbeats; elections and the peer connect timeout scale with it.
     pub heartbeat_ms: u64,
+    /// Log entries one append carries at most; fewer let a follower on a slow link catch up.
+    pub max_payload_entries: u64,
 }
 
 /// Log entries applied between snapshots unless `CLUSTER.SNAPSHOT_EVERY` says otherwise.
@@ -145,6 +148,7 @@ struct RawCluster {
     snapshot_every: Option<u64>,
     shrink_after: Option<u64>,
     heartbeat_ms: Option<u64>,
+    max_payload_entries: Option<u64>,
 }
 
 impl RawCluster {
@@ -179,12 +183,19 @@ impl RawCluster {
         if heartbeat_ms == 0 {
             return Err(invalid("CLUSTER.HEARTBEAT_MS must be positive"));
         }
+        let max_payload_entries = self
+            .max_payload_entries
+            .unwrap_or(crate::raft::MAX_PAYLOAD_ENTRIES);
+        if max_payload_entries == 0 {
+            return Err(invalid("CLUSTER.MAX_PAYLOAD_ENTRIES must be positive"));
+        }
         Ok(Some(ClusterSettings {
             node_id,
             peers,
             snapshot_every,
             shrink_after: Duration::from_secs(shrink_after),
             heartbeat_ms,
+            max_payload_entries,
         }))
     }
 }
@@ -442,6 +453,23 @@ mod tests {
         assert_eq!(with(&[("CLUSTER.HEARTBEAT_MS", "500")]).unwrap(), 500);
         let zero = with(&[("CLUSTER.HEARTBEAT_MS", "0")]).unwrap_err();
         assert!(zero.to_string().contains("HEARTBEAT_MS"), "{zero}");
+    }
+
+    #[test]
+    fn entries_per_append_default_to_three_hundred_and_can_be_set_but_not_to_zero() {
+        let with = |extra: &[(&str, &str)]| {
+            let mut pairs = vec![
+                ("STORAGE.PATH", "/d"),
+                ("CLUSTER.NODE_ID", "1"),
+                ("CLUSTER.PEERS", "1=a:1"),
+            ];
+            pairs.extend_from_slice(extra);
+            clustered(&pairs).map(|s| s.cluster.unwrap().max_payload_entries)
+        };
+        assert_eq!(with(&[]).unwrap(), 300);
+        assert_eq!(with(&[("CLUSTER.MAX_PAYLOAD_ENTRIES", "20")]).unwrap(), 20);
+        let zero = with(&[("CLUSTER.MAX_PAYLOAD_ENTRIES", "0")]).unwrap_err();
+        assert!(zero.to_string().contains("MAX_PAYLOAD_ENTRIES"), "{zero}");
     }
 
     #[test]
