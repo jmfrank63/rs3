@@ -25,9 +25,12 @@ fn fetch(dir: &Path, (name, url, want): (&str, &str, &str)) -> PathBuf {
     let fail = |why: &str| -> ! {
         panic!("{name}: {why}; expected sha256 {want}; set RS3_MODEL_DIR to a directory holding it")
     };
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(&format!("cannot create {dir:?}: {e}")));
+    // Tests in this and other processes share the cache: the first downloads, the others wait.
+    let lock = std::fs::File::create(dir.join(format!("{name}.lock")))
+        .and_then(|f| f.lock().map(|()| f))
+        .unwrap_or_else(|e| fail(&format!("cannot lock the cache: {e}")));
     if sha256(&path).as_deref() != Some(want) {
-        std::fs::create_dir_all(dir)
-            .unwrap_or_else(|e| fail(&format!("cannot create {dir:?}: {e}")));
         let tmp = dir.join(format!("{name}.part"));
         let ok = Command::new("curl")
             .args(["-fL", "-o"])
@@ -43,6 +46,7 @@ fn fetch(dir: &Path, (name, url, want): (&str, &str, &str)) -> PathBuf {
             fail("downloaded file has the wrong hash");
         }
     }
+    drop(lock);
     path
 }
 
@@ -61,4 +65,38 @@ pub fn model_files() -> (PathBuf, PathBuf) {
             PathBuf::from(home).join(".cache/rs3/models")
         });
     (fetch(&dir, GGUF), fetch(&dir, TOKENIZER))
+}
+
+#[cfg(test)]
+mod cold_cache {
+    use super::{fetch, sha256};
+    use std::path::PathBuf;
+
+    /// Many tests start at once on an empty cache: each must get the whole, verified file.
+    #[test]
+    fn concurrent_fetches_all_get_the_verified_file() {
+        let root = std::env::temp_dir().join(format!("rs3-cold-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("source.bin");
+        let bytes: Vec<u8> = (0..4 << 20).map(|i: u32| (i % 251) as u8).collect();
+        std::fs::write(&src, &bytes).unwrap();
+        let want = sha256(&src).unwrap();
+        let path = src.to_string_lossy().replace('\\', "/");
+        let url = format!(
+            "file://{}{path}",
+            if path.starts_with('/') { "" } else { "/" }
+        );
+        let cache: PathBuf = root.join("cache");
+        let fetched: Vec<PathBuf> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..12)
+                .map(|_| s.spawn(|| fetch(&cache, ("file.bin", &url, &want))))
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        for path in fetched {
+            assert_eq!(sha256(&path).as_deref(), Some(want.as_str()));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
