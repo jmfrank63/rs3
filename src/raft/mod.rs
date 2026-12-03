@@ -67,6 +67,12 @@ pub fn connect_timeout(heartbeat_ms: u64) -> Duration {
     Duration::from_millis(6 * heartbeat_ms)
 }
 
+/// How long one call to a peer may take: 40 heartbeats, 2 s by default. A slow link needs a larger
+/// heartbeat so that an append or a snapshot chunk can finish within it.
+pub fn rpc_timeout(heartbeat_ms: u64) -> Duration {
+    Duration::from_millis(40 * heartbeat_ms)
+}
+
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Run blocking redb work off the async threads and report failure as a storage error.
@@ -153,6 +159,9 @@ pub struct Node {
     heard: network::Heard,
     /// When this node last became leader; `None` while it does not lead.
     led_since: std::sync::Mutex<Option<std::time::Instant>>,
+    /// How long a peer may stay silent before the leader moves its goals elsewhere: two call
+    /// timeouts, well above the election timeout, so a slow but live peer keeps its goals.
+    pub(crate) silence: Duration,
 }
 
 impl Node {
@@ -170,7 +179,7 @@ impl Node {
             .thread_name("rs3-raft")
             .enable_all()
             .build()?;
-        let network = network::Network::new(connect_timeout(heartbeat_ms))?;
+        let network = network::Network::new(heartbeat_ms)?;
         let started = runtime.spawn(Self::boot(
             id,
             members.clone(),
@@ -187,6 +196,7 @@ impl Node {
                 http: network.client,
                 heard: network.heard,
                 led_since: Default::default(),
+                silence: 2 * rpc_timeout(heartbeat_ms),
             }),
             Ok(Err(e)) => Self::fail(runtime, e),
             Err(e) => Self::fail(runtime, e.into()),
@@ -531,6 +541,10 @@ mod tests {
             super::connect_timeout(super::HEARTBEAT_MS),
             Duration::from_millis(300)
         );
+        assert_eq!(
+            super::rpc_timeout(super::HEARTBEAT_MS),
+            Duration::from_secs(2)
+        );
     }
 
     #[test]
@@ -545,6 +559,7 @@ mod tests {
             (500, 1500, 3000)
         );
         assert_eq!(super::connect_timeout(500), Duration::from_secs(3));
+        assert_eq!(super::rpc_timeout(500), Duration::from_secs(20));
     }
 
     #[actix_web::test]
