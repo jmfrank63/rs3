@@ -422,9 +422,13 @@ impl Goals {
     }
 
     /// Make the queue hold exactly the live goals that run here and are not already running.
+    /// Sealed goals have ended, and their records may be dropped, so they are not read.
     fn resync(&self) -> Result<(), JournalError> {
         let mut queue = Vec::new();
         for goal in self.all()? {
+            if self.0.journal.seal(goal.id)?.is_some() {
+                continue;
+            }
             match self.0.journal.read(goal.id) {
                 Ok(records) if records.last().is_some_and(|last| !last.ends_stream()) => {
                     if self.mine(goal.id)? {

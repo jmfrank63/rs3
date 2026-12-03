@@ -356,6 +356,31 @@ mod tests {
         assert_eq!(restored, sealed);
     }
 
+    #[test]
+    fn a_node_restarted_after_sealing_logs_no_error_and_serves_the_output() {
+        let mut cluster = Cluster::start("sealing-restart-log", 3);
+        let id = cluster.create_goal(0, &goal_body(7));
+        let expected = single_node_output(7);
+        assert_eq!(output(&done(&cluster, 0, id)), expected);
+        wait_until("all nodes to hold a fragment", WAIT, || {
+            (0..cluster.len())
+                .all(|n| holds(&cluster, n, id)["holds"] == "fragment")
+                .then_some(())
+        });
+        let victim = (cluster.leader() + 1) % cluster.len();
+        let log = cluster
+            .dir
+            .0
+            .join(format!("rs3-{}.log", cluster.ports[victim]));
+        cluster.kill(victim);
+        let before = std::fs::read_to_string(&log).unwrap().len();
+        cluster.restart(victim);
+        assert_eq!(output(&done(&cluster, victim, id)), expected);
+        let after = std::fs::read_to_string(&log).unwrap();
+        let restarted = &after[before..];
+        assert!(!restarted.contains("error"), "{restarted}");
+    }
+
     // Unix only: pausing a node needs SIGSTOP/SIGCONT, which Windows lacks.
     #[cfg(unix)]
     #[test]
