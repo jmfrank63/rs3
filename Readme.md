@@ -148,12 +148,16 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
   value well above any outage you want to ride out.
   `CLUSTER.HEARTBEAT_MS` (default 50, must be positive) is how often the leader sends heartbeats.
   A follower that hears none for 3 to 6 heartbeats starts an election, a node gives up opening a
-  connection to a peer after 6 heartbeats, and one call to a peer (an append or a snapshot chunk)
-  may take 40 heartbeats. The leader moves a peer's goals elsewhere after 80 heartbeats without an
-  answer. The default suits a local network. Across a wide-area network, set it on every node to at
-  least the round-trip time between the nodes, and high enough that the largest write crosses the
-  link in 40 heartbeats: e.g. 500 (20 s per call) for a 150–600 ms path that carries about 25 KB/s.
-  A larger value makes a failover slower.
+  connection to a peer after 6 heartbeats, and no call to a peer waits longer than 40 heartbeats.
+  The leader waits one heartbeat for a peer to take one append of log entries and 4 heartbeats
+  for one snapshot chunk. A request waits up to 60 heartbeats (3 s by default) for a leader and a
+  quorum. The leader moves a peer's goals elsewhere after 80 heartbeats without an answer.
+  `CLUSTER.MAX_PAYLOAD_ENTRIES` (default 300, must be positive) is the most log entries one append
+  carries. The defaults suit a local network. Across a wide-area network, set both on every node:
+  the heartbeat to at least the round-trip time between the nodes, and few enough entries that one
+  append crosses the link within a heartbeat, e.g. 500 and 20 for a 150–600 ms path that carries
+  about 25 KB/s. Otherwise a follower that fell behind never catches up. A larger heartbeat makes a
+  failover slower.
   **PATCH is not replicated (known bug, RS-11):** in cluster mode,
   `PATCH /key/{key}` runs on the node that receives it, and the writes its
   ops make are applied to that node only; other nodes do not see them. To

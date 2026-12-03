@@ -274,7 +274,7 @@ fn settle(dir: &Path, stream: u64, seal: &SealRecord, index: usize) {
 
 /// Fragments of the sealed `stream` that match the replicated checksums, enough to rebuild it
 /// when they can be had: this node's own first, then peers' fetched concurrently, all within
-/// `REQUEST_DEADLINE`. A fragment that is missing, late or does not match is skipped.
+/// the node's request deadline. A fragment that is missing, late or does not match is skipped.
 pub(crate) async fn gather(
     node: &Node,
     dir: &Path,
@@ -321,7 +321,7 @@ pub(crate) async fn gather(
             }
         }
     };
-    let _ = tokio::time::timeout(super::REQUEST_DEADLINE, collect).await;
+    let _ = tokio::time::timeout(node.deadline, collect).await;
     got
 }
 

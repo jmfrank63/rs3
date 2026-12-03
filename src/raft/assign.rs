@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use std::path::PathBuf;
 
-use super::{BoxError, Node, REQUEST_DEADLINE, seal};
+use super::{BoxError, Node, seal};
 use crate::goals::Goals;
 use crate::store::Command;
 
@@ -30,7 +30,7 @@ async fn shrink(node: &Node, voters: &[u64], lost: &[u64]) {
     };
     let change = node.raft().change_membership(live, false);
     let done: Result<_, BoxError> =
-        async { Ok(tokio::time::timeout(REQUEST_DEADLINE, change).await??) }.await;
+        async { Ok(tokio::time::timeout(node.deadline, change).await??) }.await;
     if let Err(e) = done {
         eprintln!("error: shrinking membership: {e}");
     }

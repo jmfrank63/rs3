@@ -206,8 +206,10 @@ impl Cluster {
                 &self.config,
                 db.clone(),
                 store.clone(),
-                SNAPSHOT_EVERY,
-                super::HEARTBEAT_MS,
+                super::Tuning {
+                    snapshot_every: SNAPSHOT_EVERY,
+                    ..Default::default()
+                },
             )
             .await
             .unwrap(),
