@@ -37,8 +37,9 @@ wasmtime = { version = "50.0.1", default-features = false, features = ["cache", 
 # Unprotected V8 platform for test builds only, so libtest's threads can create isolates.
 # Phase 4 fallback (research question 1): move this feature to [dependencies] if x86 CI crashes.
 deno_core = { version = "0.413.0", features = ["unsafe_use_unprotected_platform"] }
-# tokio::join! in the concurrency tests; the graph already enables this feature.
-tokio = { version = "1.54.1", features = ["macros"] }
+# tokio::join! in the concurrency tests, and a test cluster's sockets bound without listening;
+# the graph already enables these features.
+tokio = { version = "1.54.1", features = ["macros", "net"] }
 sha2 = "0.10.9"
 
 # Debug-built model inference is unusably slow, so the numeric dependencies are optimized.

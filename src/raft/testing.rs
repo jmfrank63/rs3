@@ -148,19 +148,29 @@ pub struct Cluster {
     servers: Vec<ServerHandle>,
     down: BTreeSet<usize>,
     assigning: AtomicBool,
+    /// The ports of the members that were never started, bound without listening: connections
+    /// to them are refused, and no other test can take them and answer this cluster's votes.
+    _idle: Vec<tokio::net::TcpSocket>,
     _dir: TempDir,
 }
 
 impl Cluster {
     pub async fn start(members: u64, running: u64) -> Self {
         let dir = TempDir::new();
-        let listeners: Vec<TcpListener> = (0..members)
-            .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        let mut sockets: Vec<tokio::net::TcpSocket> = (0..members)
+            .map(|i| {
+                let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                // A started node's port can be bound again by `start_node` after `stop_node`.
+                socket.set_reuseaddr(i < running).unwrap();
+                socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+                socket
+            })
             .collect();
-        let addrs: Vec<String> = listeners
+        let addrs: Vec<String> = sockets
             .iter()
-            .map(|l| l.local_addr().unwrap().to_string())
+            .map(|s| s.local_addr().unwrap().to_string())
             .collect();
+        let idle = sockets.split_off(running as usize);
         let config: BTreeMap<u64, String> = (1..).zip(addrs.iter().cloned()).collect();
         let mut cluster = Self {
             addrs,
@@ -176,9 +186,11 @@ impl Cluster {
             servers: Vec::new(),
             down: BTreeSet::new(),
             assigning: AtomicBool::new(false),
+            _idle: idle,
             _dir: dir,
         };
-        for (listener, id) in listeners.into_iter().zip(1..=running) {
+        for (socket, id) in sockets.into_iter().zip(1..) {
+            let listener = socket.listen(1024).unwrap().into_std().unwrap();
             let db = crate::storage::open(&cluster._dir.path().join(format!("db{id}"))).unwrap();
             let store = Store::durable(db.clone()).unwrap();
             let (node, server, goals) = cluster
@@ -347,5 +359,21 @@ impl Cluster {
         for server in self.servers {
             server.stop(false).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[actix_web::test]
+    async fn a_member_that_is_not_started_keeps_its_port_and_refuses_connections() {
+        let cluster = Cluster::start(3, 1).await;
+        for addr in &cluster.addrs[1..] {
+            assert!(TcpListener::bind(addr).is_err(), "{addr} is free to bind");
+            let refused = std::net::TcpStream::connect(addr).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+        }
+        cluster.stop().await;
     }
 }
