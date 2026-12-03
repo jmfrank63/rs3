@@ -70,6 +70,30 @@ mod tests {
     }
 
     #[test]
+    fn a_script_goal_is_created_through_another_node_the_moment_its_script_is_written() {
+        let cluster = Cluster::start("cluster-fresh-script", 3);
+        cluster.request_when_available(0, "POST", "/insert", r#"{"first":"0"}"#);
+        let leader = cluster.leader();
+        std::thread::scope(|scope| {
+            for worker in 0..8 {
+                let cluster = &cluster;
+                scope.spawn(move || {
+                    for i in 0..25 {
+                        let key = format!("job-{worker}-{i}");
+                        let body = serde_json::json!({ &key: "'ok'" }).to_string();
+                        cluster.request(leader, "POST", "/insert", &body);
+                        let creator = (leader + 1 + (worker + i) % 2) % 3;
+                        let goal = serde_json::json!({ "priority": 0, "script": key });
+                        let (status, reply) =
+                            cluster.request_status(creator, "POST", "/goals", &goal.to_string());
+                        assert_eq!(status, 201, "node {creator}: {reply}");
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
     fn a_delete_through_one_node_returns_the_old_value_and_removes_it_everywhere() {
         let cluster = Cluster::start("cluster-del", 3);
         cluster.request_when_available(0, "POST", "/insert", r#"{"key-1":"old"}"#);

@@ -158,6 +158,7 @@ async fn create(state: web::Data<AppState>, body: web::Bytes) -> Result<HttpResp
             .await
         }
         NewGoal::Script(g) => {
+            read_barrier(&state).await?;
             let source = state.store.get(&g.script)?;
             web::block(move || {
                 Ok::<_, ApiError>(goals.create_script(g.priority, g.script, source)?)
