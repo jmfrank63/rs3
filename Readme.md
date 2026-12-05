@@ -158,12 +158,13 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
   append crosses the link within a heartbeat, e.g. 500 and 20 for a 150–600 ms path that carries
   about 25 KB/s. Otherwise a follower that fell behind never catches up. A larger heartbeat makes a
   failover slower.
-  **PATCH is not replicated (known bug, RS-11):** in cluster mode,
-  `PATCH /key/{key}` runs on the node that receives it, and the writes its
-  ops make are applied to that node only; other nodes do not see them. To
-  change replicated data from JavaScript, run the script as a script goal
-  (`POST /goals` with `{"priority":0,"script":"<key>"}`), whose writes go
-  through the cluster.
+  **PATCH in cluster mode:** `PATCH /key/{key}` runs the script on the node
+  that receives it. That node first waits until it has applied every write
+  committed before the request, as `GET /key` does. The script's
+  `op_rs3_insert` and `op_rs3_delete` commit through the cluster, as
+  `POST /insert` does, so every node sees them. When the cluster cannot
+  answer, the op throws `Error: unavailable: <reason>`. Writes made before
+  that stay, as with any script error.
 - **A broken dotenv file stops startup.** A line that does not parse, a file
   that starts with a UTF-8 byte order mark (BOM) or an unreadable file gives a
   line that starts with `error: invalid configuration: .env: ` and exit 1.

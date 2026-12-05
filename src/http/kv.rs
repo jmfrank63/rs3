@@ -704,6 +704,43 @@ mod tests {
             cluster.stop().await;
         }
 
+        #[actix_web::test]
+        async fn writes_a_patched_script_makes_through_a_follower_are_read_through_every_node() {
+            let cluster = Cluster::start(3, 3).await;
+            let follower = &cluster.addrs[cluster.follower().await];
+            let script = r#"Deno.core.ops.op_rs3_insert('{"fromPatch":"yes"}');
+                Deno.core.ops.op_rs3_delete('gone')"#;
+            let body = serde_json::json!({ "w": script, "gone": "old" }).to_string();
+            call(reqwest::Method::POST, follower, "/insert", &body).await;
+            let patched = call(reqwest::Method::PATCH, follower, "/key/w", "").await;
+            assert_eq!((patched.status, patched.body.as_str()), (200, r#""old""#));
+            for addr in &cluster.addrs {
+                let got = call(reqwest::Method::GET, addr, "/key/fromPatch", "").await;
+                assert_eq!((got.status, got.body.as_str()), (200, r#""yes""#), "{addr}");
+                let gone = call(reqwest::Method::GET, addr, "/key/gone", "").await;
+                assert_eq!(gone.status, 404, "{addr}");
+            }
+            let again = call(reqwest::Method::PATCH, follower, "/key/w", "").await;
+            assert_eq!(again.status, 422, "{}", again.body);
+            assert!(again.body.contains("key not found: gone"), "{}", again.body);
+            cluster.stop().await;
+        }
+
+        #[actix_web::test]
+        async fn a_patch_through_a_follower_runs_a_script_the_leader_has_just_written() {
+            let cluster = Cluster::start(3, 3).await;
+            let leader = &cluster.addrs[cluster.leader().await];
+            let follower = &cluster.addrs[cluster.follower().await];
+            for i in 0..20 {
+                let key = format!("run-{i}");
+                let body = serde_json::json!({ &key: format!("'ran {i}'") }).to_string();
+                call(reqwest::Method::POST, leader, "/insert", &body).await;
+                let got = call(reqwest::Method::PATCH, follower, &format!("/key/{key}"), "").await;
+                assert_eq!(got.body, format!(r#""ran {i}""#));
+            }
+            cluster.stop().await;
+        }
+
         /// Insert `key` through `addr`, retrying until it answers 200 or 30 s pass.
         async fn insert_until_ok(addr: &str, key: &str) {
             let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -750,6 +787,45 @@ mod tests {
                 let got = call(reqwest::Method::GET, addr, "/key/lost", "").await;
                 assert_eq!(got.status, 404, "{addr}: {}", got.body);
             }
+            cluster.stop().await;
+        }
+
+        #[actix_web::test]
+        async fn a_patched_script_that_writes_after_the_quorum_is_lost_fails_unavailable() {
+            let mut cluster = Cluster::start(3, 3).await;
+            let leader = cluster.leader().await;
+            let addr = cluster.addrs[leader].clone();
+            let script = r#"Deno.core.ops.op_rs3_insert('{"started":"1"}');
+                const t = Date.now(); while (Date.now() - t < 1500) {}
+                Deno.core.ops.op_rs3_insert('{"lost":"v"}')"#;
+            let body = serde_json::json!({ "w": script }).to_string();
+            call(reqwest::Method::POST, &addr, "/insert", &body).await;
+            let patch = actix_web::rt::spawn(async move {
+                call(reqwest::Method::PATCH, &addr, "/key/w", "").await
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while call(
+                reqwest::Method::GET,
+                &cluster.addrs[leader],
+                "/key/started",
+                "",
+            )
+            .await
+            .status
+                != 200
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the script never started"
+                );
+                actix_web::rt::time::sleep(Duration::from_millis(20)).await;
+            }
+            for i in (0..3).filter(|i| *i != leader) {
+                cluster.stop_node(i).await;
+            }
+            let got = patch.await.unwrap();
+            assert_eq!(got.status, 422, "{}", got.body);
+            assert!(got.body.contains("unavailable: "), "{}", got.body);
             cluster.stop().await;
         }
 

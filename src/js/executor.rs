@@ -11,6 +11,7 @@ use super::oplog::OpLog;
 use super::ops::ExecCtx;
 use super::runtime::run_script;
 use super::{ExecError, JobState, JsSettings};
+use crate::raft::Node;
 use crate::store::Store;
 
 type Reply = Result<String, ExecError>;
@@ -289,7 +290,19 @@ impl JsExecutor {
         name: String,
         source: String,
     ) -> Result<String, ExecError> {
-        self.execute_with(store, name, source, None).await
+        self.execute_with(store, name, source, None, None).await
+    }
+
+    /// Like `execute`, on a node of `cluster`: the script's writes commit through Raft.
+    pub async fn execute_in_cluster(
+        &self,
+        store: Store,
+        name: String,
+        source: String,
+        cluster: Arc<Node>,
+    ) -> Result<String, ExecError> {
+        self.execute_with(store, name, source, None, Some(cluster))
+            .await
     }
 
     /// Like `execute`, and every op is replayed from or appended to `log`, one
@@ -303,7 +316,8 @@ impl JsExecutor {
         source: String,
         log: Arc<OpLog>,
     ) -> Result<String, ExecError> {
-        self.execute_with(store, name, source, Some(log)).await
+        self.execute_with(store, name, source, Some(log), None)
+            .await
     }
 
     async fn execute_with(
@@ -312,10 +326,12 @@ impl JsExecutor {
         name: String,
         source: String,
         log: Option<Arc<OpLog>>,
+        cluster: Option<Arc<Node>>,
     ) -> Result<String, ExecError> {
         let job = Arc::new(JobState::default());
         let mut ctx = ExecCtx::new(store, Arc::clone(&job), &name, self.limits.max_patch_depth);
         ctx.log = log;
+        ctx.cluster = cluster;
         self.run_job(job, name.clone(), move || run_script(ctx, &name, source))
             .await
     }
