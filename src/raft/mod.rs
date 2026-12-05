@@ -1314,6 +1314,38 @@ mod tests {
         cluster.stop().await;
     }
 
+    #[actix_web::test]
+    async fn a_script_goal_deletes_through_the_cluster_and_sees_a_missing_key() {
+        let cluster = super::testing::Cluster::start(3, 3).await;
+        let leader = cluster.nodes[cluster.leader().await].clone();
+        propose_on_thread(leader.clone(), put("a", "1"))
+            .await
+            .unwrap();
+        let source = r#"let seen = 'no throw';
+            try { Deno.core.ops.op_rs3_delete('nope') } catch (e) { seen = e.message }
+            const old = Deno.core.ops.op_rs3_delete('a');
+            Deno.core.ops.op_rs3_insert('{"b":"' + old + '"}'); seen"#;
+        let goals = cluster.goals[0].clone();
+        let id = off(move || goals.create_script(0, "s".into(), source.into()).unwrap()).await;
+        let assign = Command::Assign {
+            task: id,
+            node: 2,
+            expect_token: 0,
+        };
+        propose_on_thread(leader, assign).await.unwrap();
+        cluster.work();
+        wait_everywhere(&cluster, id, |s| s.status == "done").await;
+        for goals in &cluster.goals {
+            let status = status_of(goals, id).await.unwrap();
+            assert_eq!(status.output.as_deref(), Some("key not found: nope"));
+        }
+        everywhere(&cluster, "b", "1").await;
+        for store in &cluster.stores {
+            assert!(store.get("a").is_err());
+        }
+        cluster.stop().await;
+    }
+
     /// Poll until `key` reads `value` on every node, or fail at a deadline.
     async fn everywhere(cluster: &super::testing::Cluster, key: &str, value: &str) {
         let deadline = std::time::Instant::now() + Duration::from_secs(15);

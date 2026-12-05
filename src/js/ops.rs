@@ -471,6 +471,32 @@ fn op_rs3_insert(state: &mut OpState, #[scoped] body: StrArg) -> Result<String, 
     finish_write(ctx, written, failed)
 }
 
+/// Remove `args[0]` through a goal's cluster log and return the value it held.
+fn remove_through_log(
+    ctx: &ExecCtx,
+    log: &OpLog,
+    args: &[String; 1],
+) -> Result<String, JsErrorBox> {
+    let write = Command::Remove {
+        key: args[0].clone(),
+    };
+    // The logged result is a placeholder: a removal logs the value it removed, and a
+    // missing key logs this refusal.
+    let missing = to_js(StoreError::NotFound(args[0].clone()));
+    let refusal = Err(OpError {
+        class: missing.get_class().into_owned(),
+        message: missing.get_message().into_owned(),
+    });
+    match ctx
+        .job
+        .waiting(|| log.commit("op_rs3_delete", args, &refusal, Some(write)))
+    {
+        Ok(Response::Removed(old)) => Ok(old),
+        Ok(_) => Err(missing),
+        Err(e) => Err(log_failure(ctx, &e)),
+    }
+}
+
 /// Removes `key` and returns the value it held. Throws
 /// `Error: key not found: <key>` when the key is missing. After a host fault
 /// or a depth stop it throws the job's stop error and removes nothing; after
@@ -486,24 +512,7 @@ fn op_rs3_delete(state: &mut OpState, #[scoped] key: StrArg) -> Result<String, J
         return logged;
     }
     if let Some(log) = ctx.log.as_ref().filter(|log| log.is_cluster()) {
-        let write = Command::Remove {
-            key: args[0].clone(),
-        };
-        // The logged result is a placeholder: a removal logs the value it removed, and a
-        // missing key logs this refusal.
-        let missing = to_js(StoreError::NotFound(args[0].clone()));
-        let refusal = Err(OpError {
-            class: missing.get_class().into_owned(),
-            message: missing.get_message().into_owned(),
-        });
-        return match ctx
-            .job
-            .waiting(|| log.commit("op_rs3_delete", &args, &refusal, Some(write)))
-        {
-            Ok(Response::Removed(old)) => Ok(old),
-            Ok(_) => Err(missing),
-            Err(e) => Err(log_failure(ctx, &e)),
-        };
+        return remove_through_log(ctx, log, &args);
     }
     if let Some(node) = &ctx.cluster {
         return remove_in_cluster(ctx, node, &args[0]);
