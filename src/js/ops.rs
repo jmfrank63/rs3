@@ -18,6 +18,7 @@ use deno_error::{JsErrorBox, JsErrorClass};
 use super::oplog::{LogStop, OpLog, Replay};
 use super::{DepthStop, ExecError, JobState};
 use crate::journal::{JournalError, OpError};
+use crate::raft::Node;
 use crate::store::{Command, Response, Store, StoreError, legacy};
 
 /// Per-job context the ops read from `OpState`.
@@ -40,6 +41,8 @@ pub struct ExecCtx {
     /// and one cursor span the whole PATCH chain. `None` runs ops live and
     /// unlogged.
     pub(crate) log: Option<Arc<OpLog>>,
+    /// The cluster node of an unlogged job on a cluster: its writes commit through Raft.
+    pub(crate) cluster: Option<Arc<Node>>,
     /// Test hook: make runtime creation fail at this depth.
     #[cfg(test)]
     pub(crate) fail_runtime_at_depth: Option<u32>,
@@ -64,6 +67,7 @@ impl ExecCtx {
             max_patch_depth,
             job,
             log: None,
+            cluster: None,
             #[cfg(test)]
             fail_runtime_at_depth: None,
             #[cfg(test)]
@@ -86,6 +90,7 @@ impl ExecCtx {
             max_patch_depth: self.max_patch_depth,
             job: Arc::clone(&self.job),
             log: self.log.clone(),
+            cluster: self.cluster.clone(),
             #[cfg(test)]
             fail_runtime_at_depth: self.fail_runtime_at_depth,
             #[cfg(test)]
@@ -281,6 +286,26 @@ fn log_in_write(
     })
 }
 
+/// Commit `write` through the cluster, a wait that does not count towards the job's timeout.
+/// A missing key throws `Error: key not found: <key>`; a cluster that cannot answer throws
+/// `Error: unavailable: <reason>`.
+fn proposed(ctx: &ExecCtx, node: &Node, write: Command) -> Result<Response, JsErrorBox> {
+    match ctx.job.waiting(|| node.propose_blocking(write)) {
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(key)) => Err(to_js(StoreError::NotFound(key))),
+        Err(e) => Err(JsErrorBox::generic(format!("unavailable: {e}"))),
+    }
+}
+
+/// Remove `key` through the cluster and return the value it held.
+fn remove_in_cluster(ctx: &ExecCtx, node: &Node, key: &str) -> Result<String, JsErrorBox> {
+    let key = key.to_owned();
+    match proposed(ctx, node, Command::Remove { key })? {
+        Response::Removed(old) => Ok(old),
+        _ => Err(internal_error()),
+    }
+}
+
 /// The answer to a store write that ran live: a failed append is a log
 /// failure, any other error a store error.
 fn finish_write(
@@ -433,6 +458,9 @@ fn op_rs3_insert(state: &mut OpState, #[scoped] body: StrArg) -> Result<String, 
             Err(e) => Err(log_failure(ctx, &e)),
         };
     }
+    if let Some(node) = &ctx.cluster {
+        return proposed(ctx, node, Command::Put { entries }).map(|_| echo);
+    }
     let mut failed = None;
     let written = ctx
         .store
@@ -441,6 +469,32 @@ fn op_rs3_insert(state: &mut OpState, #[scoped] body: StrArg) -> Result<String, 
         })
         .map(|_| echo);
     finish_write(ctx, written, failed)
+}
+
+/// Remove `args[0]` through a goal's cluster log and return the value it held.
+fn remove_through_log(
+    ctx: &ExecCtx,
+    log: &OpLog,
+    args: &[String; 1],
+) -> Result<String, JsErrorBox> {
+    let write = Command::Remove {
+        key: args[0].clone(),
+    };
+    // The logged result is a placeholder: a removal logs the value it removed, and a
+    // missing key logs this refusal.
+    let missing = to_js(StoreError::NotFound(args[0].clone()));
+    let refusal = Err(OpError {
+        class: missing.get_class().into_owned(),
+        message: missing.get_message().into_owned(),
+    });
+    match ctx
+        .job
+        .waiting(|| log.commit("op_rs3_delete", args, &refusal, Some(write)))
+    {
+        Ok(Response::Removed(old)) => Ok(old),
+        Ok(_) => Err(missing),
+        Err(e) => Err(log_failure(ctx, &e)),
+    }
 }
 
 /// Removes `key` and returns the value it held. Throws
@@ -458,24 +512,10 @@ fn op_rs3_delete(state: &mut OpState, #[scoped] key: StrArg) -> Result<String, J
         return logged;
     }
     if let Some(log) = ctx.log.as_ref().filter(|log| log.is_cluster()) {
-        let write = Command::Remove {
-            key: args[0].clone(),
-        };
-        // The logged result is a placeholder: a removal logs the value it removed, and a
-        // missing key logs this refusal.
-        let missing = to_js(StoreError::NotFound(args[0].clone()));
-        let refusal = Err(OpError {
-            class: missing.get_class().into_owned(),
-            message: missing.get_message().into_owned(),
-        });
-        return match ctx
-            .job
-            .waiting(|| log.commit("op_rs3_delete", &args, &refusal, Some(write)))
-        {
-            Ok(Response::Removed(old)) => Ok(old),
-            Ok(_) => Err(missing),
-            Err(e) => Err(log_failure(ctx, &e)),
-        };
+        return remove_through_log(ctx, log, &args);
+    }
+    if let Some(node) = &ctx.cluster {
+        return remove_in_cluster(ctx, node, &args[0]);
     }
     let mut failed = None;
     let removed = ctx.store.remove_with(&args[0], |txn, old| {

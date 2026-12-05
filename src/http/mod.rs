@@ -48,14 +48,27 @@ pub async fn status(state: web::Data<AppState>) -> impl Responder {
 ///
 /// Success is 200 with the JSON string of `String(completion value)`. A
 /// missing key is a 404 JSON error, answered before anything is queued.
+/// On a cluster the script is read behind a read barrier, as `GET /key` reads,
+/// and its writes commit through Raft, as `POST /insert` writes.
 #[patch("/key/{key}")]
 pub async fn patch_key(
     state: web::Data<AppState>,
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
     let key = path.into_inner();
+    kv::read_barrier(&state).await?;
     let source = state.store.get(&key)?;
-    let out = state.js.execute(state.store.clone(), key, source).await?;
+    let store = state.store.clone();
+    let out = match &state.cluster {
+        Some(node) => {
+            let node = node.clone();
+            state
+                .js
+                .execute_in_cluster(store, key, source, node)
+                .await?
+        }
+        None => state.js.execute(store, key, source).await?,
+    };
     Ok(HttpResponse::Ok().json(out))
 }
 

@@ -182,8 +182,9 @@ and the depth limit wins over the script's own error (422 `js_error`).
   to the next except what it wrote to the store.
 - The store is shared. A value written by one script is immediately visible to
   every other script and to the HTTP routes on the same node. In cluster mode
-  PATCH writes are applied to the receiving node only and are not replicated
-  (a known bug, RS-11); a script goal's writes are replicated.
+  writes commit through the cluster and every node sees them, for PATCH as for
+  a script goal. A PATCH write the cluster cannot take throws
+  `Error: unavailable: <reason>`.
 - `op_rs3_list()` output is sorted by key in byte order (uppercase before
   lowercase), exactly like `GET /list`, and uses the same text format.
 
