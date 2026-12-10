@@ -158,9 +158,8 @@ impl JsExecutor {
                 .name(name.clone())
                 .stack_size(effective_stack_bytes(settings))
                 .spawn(move || {
-                    // Spawned from the worker, so the watchdog descends from the
-                    // main thread that initialised V8 (main calls init_platform),
-                    // through the worker.
+                    // The unprotected V8 platform lets any thread create isolates, so the
+                    // watchdog needs no ancestry from the platform-initialising main thread.
                     let (wd_tx, wd_rx) = std::sync::mpsc::channel::<Cmd>();
                     let spawned = std::thread::Builder::new()
                         .name(wd_name.clone())

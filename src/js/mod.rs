@@ -317,7 +317,8 @@ use crate::store::Store;
 #[cfg(test)]
 pub(crate) fn test_executor() -> executor::JsExecutor {
     static EXEC: std::sync::LazyLock<executor::JsExecutor> = std::sync::LazyLock::new(|| {
-        // Unprotected in test builds through the dev-dependency feature.
+        // The unprotected platform in every build: rs3 must not depend on memory protection
+        // keys (PKU), so any thread may create isolates (see the deno_core entry in Cargo.toml).
         init_platform();
         executor::JsExecutor::start(&JsSettings::default()).expect("test JS executor")
     });

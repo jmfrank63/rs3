@@ -60,9 +60,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 #IPAddressDeny=any
 #IPAddressAllow=localhost
 SystemCallArchitectures=native
-# @pkey: V8 uses memory protection keys on x86_64 CPUs that have them, and
-# @system-service does not include pkey_alloc/pkey_free/pkey_mprotect.
-SystemCallFilter=@system-service @pkey
+# No @pkey group: rs3 runs V8's unprotected platform and must not depend on memory protection
+# keys (PKU) or any other feature only some x86_64 CPUs have. A pkey_* call therefore fails
+# with EPERM instead of being allowed.
+SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 UMask=0077
 
