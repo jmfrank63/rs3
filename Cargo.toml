@@ -11,7 +11,10 @@ license = "MIT"
 
 [dependencies]
 actix-web = { version = "4.19.0", default-features = false, features = ["macros"] }
-deno_core = "0.413.0"
+deno_core = { version = "0.413.0", features = ["unsafe_use_unprotected_platform"] }
+# The unprotected V8 platform in every build (owner decision, RS-6): rs3 must not depend on
+# memory protection keys (PKU) or any other feature only some x86_64 CPUs have, so it runs the
+# same way on ARM, x86_64 and Windows. The feature also lifts V8's thread-ancestry rule.
 # Must stay "0.7": deno_core pins deno_error =0.7.1. Never `cargo add` it.
 deno_error = "0.7"
 papaya = "0.2.5"
@@ -34,9 +37,6 @@ rayon = "1.12.0"
 wasmtime = { version = "50.0.1", default-features = false, features = ["cache", "cranelift", "runtime", "std"] }
 
 [dev-dependencies]
-# Unprotected V8 platform for test builds only, so libtest's threads can create isolates.
-# Phase 4 fallback (research question 1): move this feature to [dependencies] if x86 CI crashes.
-deno_core = { version = "0.413.0", features = ["unsafe_use_unprotected_platform"] }
 # tokio::join! in the concurrency tests, and a test cluster's sockets bound without listening;
 # the graph already enables these features.
 tokio = { version = "1.54.1", features = ["macros", "net"] }

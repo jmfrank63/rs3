@@ -38,18 +38,15 @@
 #     3-node cluster the leader is killed after the first iteration commits, and the GET body
 #     after failover equals the single-node body byte for byte (success, 2 iterations).
 # The release binary uses the default JS limits: nesting depth 4 and a 5000 ms timeout. Both are
-# set in code; there is no environment knob, so the timeout check waits about 5 s. This smoke is
-# the only place where the timeout watchdog terminates a script under the protected V8 platform
-# on the x86_64 runner (debug test builds use the unprotected platform). The backstop answers the
+# set in code; there is no environment knob, so the timeout check waits about 5 s. The release
+# binary and the debug test builds run the same unprotected V8 platform, so no build depends on
+# memory protection keys (PKU). The backstop answers the
 # same 504 body at about 7000 ms (timeout + 2 s grace) when the watchdog fails to terminate the
 # script, so the window ends below it, and the log must show that the worker itself returned
 # the timed-out job (it writes its timeout line only then), which proves that worker was freed.
 # A server that dies fails the smoke with its exit status, whether it dies during startup or
-# during a request. Status 139 (SIGSEGV) is the x86_64 PKU symptom of the protected V8
-# platform. V8 isolates are created lazily on the JS workers, so the crash shows up at the
-# first script execution (PATCH /key/m), not at startup: look for
-# "server died (status 139)". The D-07 fallback handles it (move
-# unsafe_use_unprotected_platform to [dependencies] and relax guard (d) together).
+# during a request. V8 isolates are created lazily on the JS workers, so a crash shows up at
+# the first script execution (PATCH /key/m), not at startup: look for "server died (status 139)".
 set -euo pipefail
 ROOT="${CI_SMOKE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT"
@@ -87,10 +84,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# status_msg STATUS: "(status N)", plus the D-07 hint for 139 (SIGSEGV).
+# status_msg STATUS: "(status N)", plus a hint for 139 (SIGSEGV).
 status_msg() {
   printf '(status %s)' "$1"
-  if (( $1 == 139 )); then printf '; SIGSEGV is the x86_64 V8 PKU symptom: apply the D-07 fallback'; fi
+  if (( $1 == 139 )); then printf '; SIGSEGV: the server process crashed'; fi
 }
 
 # server_exit_note: if the server process has exited, reap it and set NOTE to its exit status,
@@ -123,7 +120,7 @@ if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then fail "port ${PORT} a
 # start_server [NAME=VALUE...]: start the server in the background (PID), appending to LOG, and wait
 # until GET / answers. Config only through the process environment, inline here and never in the
 # workflow. Bash cannot export dotted names, so use env; env -i also keeps the run hermetic.
-# Readiness: GET / never touches V8, so a PKU crash normally surfaces at the first PATCH instead
+# Readiness: GET / never touches V8, so a V8 crash normally surfaces at the first PATCH instead
 # (see server_exit_note, which every failure runs). A server that dies during startup fails.
 start_server() {
   local ready=0 deadline status

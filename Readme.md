@@ -666,9 +666,10 @@ capabilities, so the port must be 1024 or above. For a lower port, set
 
 The sandbox directives are listed in the unit. Never add the memory
 write-execute ban (`MemoryDenyWriteExecute=yes`): V8's JIT needs writable and
-executable memory, and rs3 crashes at the first PATCH. `@pkey` is in the
-syscall filter because V8 uses memory protection keys on x86_64 CPUs that
-have them.
+executable memory, and rs3 crashes at the first PATCH. The filter has no
+`@pkey` group: rs3 runs V8's unprotected platform and must not depend on
+memory protection keys (PKU) or any other feature only some x86_64 CPUs have,
+so a `pkey_*` call fails with `EPERM`.
 
 `MemoryMax=1G` together with `MemorySwapMax=0` caps the whole service, because
 V8 has no heap limit yet (see Limits) and each JS worker runs its own isolates.
@@ -830,10 +831,11 @@ CI in `.github/workflows/ci.yml` runs two parallel jobs on GitHub's
 `ubuntu-26.04` x86_64 runner. `ci` runs the repo guards, `cargo fmt --check`,
 clippy and the tests except the real-model ones (`-- --skip real_model`).
 `model` runs the real-model tests (`-- real_model`), the release build and the
-release smoke. The release smoke exercises
-the protected V8 platform, which matters on x86_64 CPUs with memory
-protection keys. The guards reject lint suppression, ignored tests, legacy op
-syntax and a second v8 in the dependency graph. `scripts/check-workflow.py`
+release smoke. The release smoke runs the same unprotected V8 platform as the
+tests and the binary, so no build depends on memory protection keys (PKU).
+The guards reject lint suppression, ignored tests, legacy op syntax, a direct
+V8 platform selection and a second v8 in the dependency graph.
+`scripts/check-workflow.py`
 pins the workflow to its canonical lines, so change both together.
 
 ## License
