@@ -381,6 +381,24 @@ mod tests {
         assert!(!restarted.contains("error"), "{restarted}");
     }
 
+    #[test]
+    fn sealing_logs_no_fragment_error_on_any_node() {
+        let cluster = Cluster::start("sealing-fragment-log", 3);
+        let id = cluster.create_goal(0, &goal_body(5));
+        let expected = single_node_output(5);
+        assert_eq!(output(&done(&cluster, 0, id)), expected);
+        wait_until("all nodes to hold a fragment", WAIT, || {
+            (0..cluster.len())
+                .all(|n| holds(&cluster, n, id)["holds"] == "fragment")
+                .then_some(())
+        });
+        for port in &cluster.ports {
+            let log = cluster.dir.0.join(format!("rs3-{port}.log"));
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(!text.contains("fragment:"), "node {port} log:\n{text}");
+        }
+    }
+
     // Unix only: pausing a node needs SIGSTOP/SIGCONT, which Windows lacks.
     #[cfg(unix)]
     #[test]
