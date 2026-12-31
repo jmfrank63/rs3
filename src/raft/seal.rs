@@ -268,6 +268,7 @@ fn settle(dir: &Path, stream: u64, seal: &SealRecord, index: usize) {
     if read_valid(&waiting, stream, seal, index).is_some()
         && std::fs::rename(&waiting, &path).is_ok()
     {
+        #[cfg(unix)]
         let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     }
 }
@@ -335,6 +336,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), BoxError> {
     std::io::Write::write_all(&mut &file, bytes)?;
     file.sync_all()?;
     std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
     std::fs::File::open(dir)?.sync_all()?;
     Ok(())
 }
