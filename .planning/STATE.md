@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.5
-milestone_name: M009 API v2 and operations
-status: Milestone v0.5 complete
-last_updated: "2027-01-01T17:25:00.000Z"
+milestone: v0.6
+milestone_name: M010 Workspace snapshots and backup
+status: planning
+last_updated: "2027-01-01T20:35:00.000Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 4
-  completed_phases: 4
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.5 M009 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Phase 20 — Snapshot storage, commands and Raft image.
 
 ## Current Position
 
-Phase: Milestone v0.5 complete
+Phase: 20 of 23 (Snapshot storage, commands and Raft image)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-01 — Milestone v0.5 completed (phases 16–19, 8 requirements)
+Status: Ready to plan
+Last activity: 2027-01-01 — Milestone v0.6 started; roadmap created (4 phases, 6 requirements)
 
 ## Performance Metrics
 
@@ -89,6 +89,9 @@ Decisions carried into the next milestone:
 - M009 adds a `/v2` store API with plain JSON containers, Promise/async PATCH results, an `rs3`
   JavaScript facade, structured JSON request logs, `SERVER__HOST`/`SERVER__PORT` aliases with
   loopback defaults, and a thin-LTO stripped release profile.
+- M010 adds named workspace snapshots stored as git bundles in replicated redb tables, `/v2/snapshots`
+  upload/list/metadata/download/delete routes with name and bundle validation and a 512 KiB limit,
+  Raft replication and snapshot-image catch-up, and restore by cloning a downloaded bundle.
 
 ### Pending Todos
 
@@ -136,10 +139,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-01T17:25:00.000Z
-Stopped at: Milestone v0.5 M009 complete; next: /gsd-new-milestone
+Last session: 2027-01-01T20:35:00.000Z
+Stopped at: Milestone v0.6 M010 started; Phase 20 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Run `/gsd-autonomous` for milestone v0.6 M010 (phases 20–23)
