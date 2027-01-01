@@ -1607,3 +1607,192 @@ mod cluster_code {
         }
     }
 }
+
+#[cfg(test)]
+mod cluster_git {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use crate::cluster::{Cluster, wait_until};
+    use crate::common::{Server, TempDir};
+
+    const PASSING: &str = "function add(a: number, b: number): number { return a + b; }\n\
+        test(\"adds\", () => { expect(add(1, 2)).toEqual(3); });";
+    const TYPE_ERROR: &str = "const n: number = \"s\";\n\
+        test(\"t\", () => { expect(1).toEqual(1); });";
+
+    fn reply(source: &str) -> String {
+        json!({"explanation": "x", "files": {"a.ts": source}}).to_string()
+    }
+
+    fn body() -> String {
+        json!({"kind": "code", "task": "write add", "spec": "add two numbers", "max_iterations": 3})
+            .to_string()
+    }
+
+    fn without_node(mut goal: Value) -> Value {
+        goal.as_object_mut().unwrap().remove("node");
+        goal
+    }
+
+    fn git(cwd: &Path, args: &[&str]) -> std::process::Output {
+        Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", cwd)
+            .output()
+            .expect("run git")
+    }
+
+    fn clone_from(dir: &Path, port: u16, id: u64, name: &str, commit: &str) -> PathBuf {
+        let out = dir.join(name);
+        let url = format!("http://127.0.0.1:{port}/git/goal-{id}");
+        let run = git(dir, &["clone", &url, out.to_str().unwrap()]);
+        assert!(
+            run.status.success(),
+            "clone through port {port} failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(std::fs::read(out.join("a.ts")).unwrap(), PASSING.as_bytes());
+        let head = git(&out, &["rev-parse", "HEAD"]);
+        assert!(head.status.success());
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), commit);
+        let count = git(&out, &["rev-list", "--count", "HEAD"]);
+        assert!(count.status.success());
+        assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "1");
+        out
+    }
+
+    #[test]
+    fn a_goal_commit_replicates_clones_through_every_node_and_survives_restart() {
+        let dir = TempDir::new("cluster-git-repl");
+        let file = dir.0.join("r.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&[reply(TYPE_ERROR), reply(PASSING)]).unwrap(),
+        )
+        .unwrap();
+        let env = [
+            ("MODEL.REPLIES", file.to_str().unwrap()),
+            ("MODEL.TOKENS_PER_SECOND", "200"),
+        ];
+        let mut cluster = Cluster::start_with("cluster-git-repl", 3, &env);
+        let id = cluster.create_goal(0, &body());
+        let goal = wait_until("the goal to finish", Duration::from_secs(120), || {
+            let got = cluster.goal(0, id);
+            (got["status"] == "done").then_some(got)
+        });
+        assert_eq!(goal["outcome"], "success", "{goal}");
+        let commit = goal["commit"].as_str().unwrap().to_owned();
+        for node in 0..3 {
+            clone_from(
+                &cluster.dir.0,
+                cluster.ports[node],
+                id,
+                &format!("clone-{node}"),
+                &commit,
+            );
+        }
+        cluster.kill(0);
+        cluster.restart(0);
+        wait_until(
+            "the restarted node to serve the commit",
+            Duration::from_secs(120),
+            || {
+                let (status, body) =
+                    cluster.request_status(0, "GET", &format!("/git/goal-{id}/info/refs"), "");
+                (status == 200 && body.contains(&commit)).then_some(())
+            },
+        );
+        clone_from(
+            &cluster.dir.0,
+            cluster.ports[0],
+            id,
+            "clone-restarted",
+            &commit,
+        );
+    }
+
+    #[test]
+    fn a_goal_commit_survives_owner_loss_and_leader_loss_and_clones_after_sealing() {
+        let dir = TempDir::new("cluster-git-failover");
+        let file = dir.0.join("r.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&[reply(TYPE_ERROR), reply(PASSING)]).unwrap(),
+        )
+        .unwrap();
+        let env = [
+            ("MODEL.REPLIES", file.to_str().unwrap()),
+            ("MODEL.TOKENS_PER_SECOND", "100"),
+        ];
+        let wait = Duration::from_secs(120);
+        let reference = {
+            let one = TempDir::new("cluster-git-failover-one");
+            let server = Server::start(&one.0, Some(&one.0.join("rs3.redb")), &env);
+            let (status, text) = server.request_status("POST", "/goals", &body());
+            assert_eq!(status, 201, "{text}");
+            let goal: Value = wait_until("the reference goal", wait, || {
+                let got: Value =
+                    serde_json::from_str(&server.request("GET", "/goals/1", "")).ok()?;
+                (got["status"] == "done").then_some(got)
+            });
+            assert_eq!(goal["outcome"], "success", "{goal}");
+            goal
+        };
+
+        let mut cluster = Cluster::start_with("cluster-git-failover", 5, &env);
+        let id = cluster.create_goal(0, &body());
+        let owner = wait_until("the goal mid-loop", wait, || {
+            let got = cluster.goal(0, id);
+            let started = got["status"] != "done"
+                && got["iterations"][0]["reply"]
+                    .as_str()
+                    .is_some_and(|r| !r.is_empty());
+            started.then(|| got["node"].as_u64().map(|n| n as usize - 1))?
+        });
+        let leader = cluster.leader();
+        let other = if leader != owner {
+            leader
+        } else {
+            (owner + 1) % 5
+        };
+        cluster.kill(owner);
+        cluster.kill(other);
+        let survivors: Vec<usize> = (0..5).filter(|i| *i != owner && *i != other).collect();
+        let done = wait_until("the goal to finish on a survivor", wait, || {
+            let got = cluster.goal(survivors[0], id);
+            (got["status"] == "done").then_some(got)
+        });
+        let on = done["node"].as_u64().unwrap() as usize - 1;
+        assert!(survivors.contains(&on), "finished on a killed node: {done}");
+        assert_eq!(without_node(done.clone()), without_node(reference.clone()));
+        let commit = done["commit"].as_str().unwrap().to_owned();
+        clone_from(
+            &cluster.dir.0,
+            cluster.ports[survivors[0]],
+            id,
+            "clone-survivor",
+            &commit,
+        );
+        for &node in &survivors {
+            let path = format!("/goals/{id}/storage");
+            wait_until("a fragment on every survivor", wait, || {
+                let (status, reply) = cluster.request_status(node, "GET", &path, "");
+                (status == 200 && reply.contains("\"fragment\"")).then_some(())
+            });
+        }
+        clone_from(
+            &cluster.dir.0,
+            cluster.ports[survivors[1]],
+            id,
+            "clone-sealed",
+            &commit,
+        );
+    }
+}
