@@ -4,6 +4,7 @@
 
 - ✅ **v0.2 rs3 toolchain modernization**: Phases 1-6 (shipped 2026-10-21, override closeout with human UAT pending for phases 2 and 6). Archive: [milestones/v0.2-ROADMAP.md](milestones/v0.2-ROADMAP.md)
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
+- 🔄 **v0.4 M008 JS runtime hardening**: Phases 12-15 (in progress)
 
 ## Phases
 
@@ -92,6 +93,65 @@ goals, and all existing behaviour is unchanged.
   3. `Readme.md` documents coding-goal commits and `git clone`, `docs/distributed-design.md` records step 8, and text goals, script goals, sessions, ACP streaming and `session/load` replay pass unchanged.
 **Plans**: TBD
 
+### 🔄 v0.4 M008 JS runtime hardening (In progress)
+
+**Milestone Goal:** A misbehaving script or a burst of PATCH requests can no longer abort or pin the
+JS pool: every runtime has a V8 heap limit, a client disconnect cancels its PATCH job, and a full
+job queue answers 503 `js_busy` immediately.
+
+- [ ] Phase 12: V8 heap limit and `js_heap_limit`
+- [ ] Phase 13: Client-disconnect cancellation of PATCH jobs
+- [ ] Phase 14: Fail-fast bounded queue and `js_busy`
+- [ ] Phase 15: Docs, release smoke and regression checks
+
+#### Phase 12: V8 heap limit and `js_heap_limit`
+
+**Goal**: Every script runtime is bounded by a V8 heap limit, so an allocating script stops with
+422 `js_heap_limit` and the node survives.
+**Depends on**: Phase 11 (v0.3 archive)
+**Requirements**: [JSHD-01]
+**Success Criteria** (what must be TRUE):
+  1. `JsSettings` sets a default 64 MiB heap limit clamped to at least 8 MiB in code, and top-level and nested runtimes enforce it; an allocating PATCH answers 422 `js_heap_limit` naming the limit in bytes, the process keeps the same PID and the next PATCH works.
+  2. Writes made before the heap stop stay readable; a script goal that hits the heap limit ends `failed` with `js_heap_limit`, and the next script goal still succeeds.
+  3. Precedence is host fault > timeout > heap limit > depth limit > script error, proven by tests; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 13: Client-disconnect cancellation of PATCH jobs
+
+**Goal**: A `PATCH /key/{key}` whose client connection closes stops promptly whether it is queued or
+running, with no further store writes.
+**Depends on**: Phase 12
+**Requirements**: [JSHD-02]
+**Success Criteria** (what must be TRUE):
+  1. A raw TCP PATCH client disconnecting while a script is running frees the JS worker well before the 5000 ms timeout, and a marker the script would write after its loop never appears.
+  2. A PATCH disconnected while queued never runs; a queued job whose client stays connected still runs once the worker frees.
+  3. Cancellation is not logged as a timeout or script error, ops after cancellation touch nothing, script goals are unaffected, and normal open connections behave unchanged.
+**Plans**: TBD
+
+#### Phase 14: Fail-fast bounded queue and `js_busy`
+
+**Goal**: A full JS queue answers 503 `js_busy` immediately instead of making callers wait, while a
+non-full queue and script goals keep working.
+**Depends on**: Phase 13
+**Requirements**: [JSHD-03]
+**Success Criteria** (what must be TRUE):
+  1. With one worker and queue capacity 1 both occupied, a new PATCH answers 503 `{"error":"js_busy","message":"the JS job queue is full"}` promptly, runs no script and writes nothing; the queued job runs after the worker frees.
+  2. A PATCH that fits in the queue still waits and runs, with queue time excluded from its 5000 ms timeout.
+  3. A script goal created while the queue is full does not fail and runs once the queue has room.
+**Plans**: TBD
+
+#### Phase 15: Docs, release smoke and regression checks
+
+**Goal**: Docs and the release smoke cover the new hardening behaviour and all existing behaviour is
+unchanged.
+**Depends on**: Phase 14
+**Requirements**: [SMOKE-01, DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `scripts/ci-smoke.sh` runs a heap-exhausting PATCH, checks 422 `js_heap_limit`, and checks the release binary still answers afterwards.
+  2. `Readme.md` and `docs/js-ops.md` document the heap limit and `js_heap_limit`, disconnect cancellation and `js_busy`, remove the stale "no heap limit yet" and "queue waits" statements, and keep deployment sizing notes accurate.
+  3. Existing JS ops/limits, script goals and replay, cluster and ACP tests pass, and `scripts/quality.sh quick` passes.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -107,3 +167,7 @@ goals, and all existing behaviour is unchanged.
 | 9. Journaled commit intent and result | v0.3 | 0/0 | Complete | 2027-01-01 |
 | 10. Cluster replication, failover, sealing and read-only enforcement | v0.3 | 0/0 | Complete | 2027-01-01 |
 | 11. File-name safety, smoke, docs and regression checks | v0.3 | 0/0 | Complete | 2027-01-01 |
+| 12. V8 heap limit and `js_heap_limit` | v0.4 | 0/0 | Pending | - |
+| 13. Client-disconnect cancellation of PATCH jobs | v0.4 | 0/0 | Pending | - |
+| 14. Fail-fast bounded queue and `js_busy` | v0.4 | 0/0 | Pending | - |
+| 15. Docs, release smoke and regression checks | v0.4 | 0/0 | Pending | - |

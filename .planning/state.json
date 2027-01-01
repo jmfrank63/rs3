@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.3",
+  "milestone": "v0.4",
   "phases": [
     {
       "number": "1",
@@ -32,6 +32,31 @@
       "number": "6",
       "name": "Native Deployment & Documentation",
       "status": "pending"
+    },
+    {
+      "number": "7",
+      "name": "Deterministic git commits and replicated repository storage",
+      "status": "complete"
+    },
+    {
+      "number": "8",
+      "name": "Read-only dumb HTTP serving and git clone on one node",
+      "status": "complete"
+    },
+    {
+      "number": "9",
+      "name": "Journaled commit intent and result",
+      "status": "complete"
+    },
+    {
+      "number": "10",
+      "name": "Cluster replication, failover, sealing and read-only enforcement",
+      "status": "complete"
+    },
+    {
+      "number": "11",
+      "name": "File-name safety, smoke, docs and regression checks",
+      "status": "complete"
     }
   ],
   "next": {
@@ -39,5 +64,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-01T08:27:10.856Z"
+  "updated_at": "2027-01-01T12:29:04.768Z"
 }

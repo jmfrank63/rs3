@@ -22,30 +22,25 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.3 M007 git-backed coding goals: shipped 2027-01-01.** The v0.2 toolchain modernization shipped on
-2026-10-21. Since then milestones M002–M006 completed build-order steps 2–7 of
-`docs/distributed-design.md`: Raft clustering, Reed-Solomon sealing, the T3 Code ACP adapter, a real
-local model with durable thinking, and the coding loop as a durable goal. The repository is on Rust
-1.99.1 / edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
-M007 added deterministic git commits, replicated repository storage, read-only dumb HTTP serving and
-the journaled commit external action.
+**v0.4 M008 JS runtime hardening: in progress.** The v0.2 toolchain modernization shipped on
+2026-10-21 and v0.3 M007 (git-backed coding goals) shipped on 2027-01-01. Since v0.2, milestones
+M002–M007 completed build-order steps 2–8 of `docs/distributed-design.md`: Raft clustering,
+Reed-Solomon sealing, the T3 Code ACP adapter, a real local model with durable thinking, the coding
+loop as a durable goal and deterministic git-backed coding goals. The repository is on Rust 1.99.1 /
+edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.3 M007 Git-backed coding goals (shipped 2027-01-01)
+## Current Milestone: v0.4 M008 JS runtime hardening
 
-**Goal:** A coding goal that ends in `success` commits its files to a git repository kept in rs3's
-replicated store and served read-only over HTTP so `git clone` works, with the commit journaled as
-the first external action and never repeated on restart or failover.
+**Goal:** A misbehaving script or a burst of PATCH requests can no longer abort or pin the JS pool:
+every runtime has a V8 heap limit, a client disconnect cancels its PATCH job, and a full job queue
+answers 503 `js_busy` immediately.
 
 **Target features:**
-- a deterministic git object/tree/commit writer and a passing coding goal that commits its files
-  (COMP-01, COMP-02, COMP-03);
-- repository objects and refs in the replicated state machine and snapshot image (STORE-01);
-- read-only dumb HTTP serving and `git clone` through any node, after restart, failover and sealing
-  (SERVE-01, SERVE-02, SERVE-03, CLUST-01, CLUST-02, SERVE-04);
-- a journaled intent and result around the commit so a crash or failover never creates a second
-  commit (ACT-01, ACT-02, ACT-03);
-- unsafe file-name rejection, smoke coverage, docs and unchanged existing behaviour (SAFE-01,
-  SMOKE-01, DOCS-01, REG-01).
+- a V8 heap limit in every runtime, stopping an allocating script with 422 `js_heap_limit` (JSHD-01);
+- client-disconnect cancellation of queued and running PATCH jobs (JSHD-02);
+- a bounded queue that answers 503 `js_busy` immediately when full, with script goals retrying
+  (JSHD-03);
+- docs, release smoke coverage and unchanged existing behaviour (DOCS-01, SMOKE-01, REG-01).
 
 ## Next Milestone Goals
 
@@ -57,10 +52,7 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
   - TypeScript via tsc-rs (FUT-03);
   - serving git repositories over HTTP (FUT-04).
 - **JS runtime hardening:**
-  - a V8 heap limit (JSHD-01);
-  - cancelling a script when the client disconnects (JSHD-02);
-  - a bounded queue that answers 503 (JSHD-03);
-  - a startup snapshot (JSHD-04).
+  - a startup snapshot (JSHD-04), deferred from M008.
 - **API evolution and ops:**
   - APIV-01..03;
   - structured logging (OPS-01);
@@ -108,23 +100,12 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **COMP-01**: A passing coding goal commits its final files to `goal-{id}` before `CodeEnd`; other outcomes create no repository
-- [x] **COMP-02**: A commit id and object bytes depend only on the committed goal records, never the clock or node
-- [x] **COMP-03**: `GET /goals/{id}` gains `commit` and `repository` for coding goals and changes nothing else
-- [x] **STORE-01**: Repository objects and refs live in the replicated state machine and its snapshot image
-- [x] **SERVE-01**: Read-only dumb HTTP routes serve `info/refs`, `HEAD` and loose objects
-- [x] **SERVE-02**: A standard `git clone` of a passing goal checks out the files on one node
-- [x] **SERVE-03**: Reads on a follower use a read barrier so a clone after `GET /goals/{id}` sees the commit
-- [x] **ACT-01**: The goal stream records an intent before the repository action
-- [x] **ACT-02**: The action is idempotent and the outcome is recorded before `CodeEnd`
-- [x] **ACT-03**: Restore or failover with an intent and no result never repeats a commit or conflicts silently
-- [x] **CLUST-01**: A commit replicates to every node, survives snapshot install and is part of catch-up
-- [x] **CLUST-02**: A clone is identical through any node, after restart, failover and sealing
-- [x] **SERVE-04**: The git route is read-only, rejects unknown repositories and unsafe paths
-- [x] **SAFE-01**: Unsafe file names from the model are rejected as rule violations and fed back
-- [x] **SMOKE-01**: `scripts/ci-smoke.sh` runs a passing coding goal and clones it on one and three nodes
-- [x] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document git-backed goals and build step 8
-- [x] **REG-01**: Text goals, script goals, sessions, ACP streaming and non-coding goals are unchanged
+- [ ] **JSHD-01**: Every script runtime has a V8 heap limit and stops with 422 `js_heap_limit` instead of aborting the node
+- [ ] **JSHD-02**: A client disconnect cancels its PATCH job, queued or running, promptly and without touching the store further
+- [ ] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately, and script goals retry without failing
+- [ ] **SMOKE-01**: `scripts/ci-smoke.sh` checks that the release binary survives a heap-exhausting PATCH
+- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit, disconnect cancel and `js_busy`
+- [ ] **REG-01**: Existing JS ops, limits, script goals, replay, cluster and ACP behaviour are unchanged
 
 ### Out of Scope
 
@@ -216,4 +197,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after completing milestone v0.3 M007 git-backed coding goals*
+*Last updated: 2027-01-01 after starting milestone v0.4 M008 JS runtime hardening*
