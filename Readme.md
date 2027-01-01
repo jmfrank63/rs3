@@ -397,6 +397,19 @@ The code runs in a deterministic sandbox: a fixed clock, a `Math.random` seeded 
 5 second timeout. A node whose checker hash differs from the goal's declines it. The loop survives a failover
 like any other goal.
 
+A goal that ends `success` commits its files to a read-only git repository `goal-{id}` kept in rs3's replicated
+store, and serves it over HTTP for `git clone http://<host>:<port>/git/goal-{id}`. The repository has one root
+commit on `refs/heads/main` holding the passing files (mode `100644`), with fixed author and committer
+`rs3 <rs3@localhost> 0 +0000` and a deterministic message, so two fresh nodes running the same goal produce the same
+commit id and object bytes. `GET /goals/{id}` gains `commit` (40 lowercase hex digits) and `repository`
+(`"/git/goal-<id>"`), both `null` until the commit result is committed; a goal that does not pass has no repository.
+The commit is the first external action: its intent is journaled before the idempotent action, then the outcome, so a
+restart or failover never creates a second commit; a conflicting ref ends the goal `failed` with error
+`commit_conflict`. Unsafe file names (empty, absolute, or with `..` or `.git` components) are rejected as rule
+violations and fed back to the model. The dumb HTTP routes are `GET /git/goal-{id}/info/refs`, `/HEAD` and
+`/objects/{xx}/{yyyy...}`; methods other than GET/HEAD answer `405`, and unknown repositories and unsafe paths answer
+`404`. The repository survives restart, failover and sealing of the goal's journal stream.
+
 With `MODEL.REPLIES` the goal runs on canned replies. With the real model (see above), the recorded seed 4,
 5 iterations and budget 1024 take `add(a: number, b: number): number` to `success`, with the same GET body on two
 fresh nodes (the real-model coding section of `scripts/ci-smoke.sh`, on the release binary; a debug build needs minutes):
@@ -407,7 +420,7 @@ curl -X POST localhost:5000/goals -d '{"kind":"code","task":"Implement the funct
 
 In T3 Code (ACP), `/code <task>` followed by a newline and the spec starts a coding goal. This works on nodes
 that run `MODEL.REPLIES`. `scripts/ci-smoke.sh` runs a replayed coding goal on a 3-node release cluster, kills the leader
-mid-loop and matches a single-node run.
+mid-loop, matches a single-node run and clones the goal's repository through two nodes and on one node.
 
 ## T3 Code (ACP)
 
