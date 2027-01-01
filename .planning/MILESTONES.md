@@ -1,5 +1,35 @@
 # Milestones
 
+## v0.4 M008 JS runtime hardening (Shipped: 2027-01-01)
+
+**Delivered:** A misbehaving script or a burst of PATCH requests no longer aborts or pins the JS
+pool: every runtime has a 64 MiB V8 heap limit, client disconnects cancel queued or running PATCH
+jobs, and a full queue answers 503 `js_busy` immediately.
+
+**Phases completed:** 4 phases (12–15), 6 requirements.
+
+**Key accomplishments:**
+- **Heap limit:** `JsSettings::heap_limit_bytes` (default 64 MiB, clamped to at least 8 MiB) is set
+  in `RuntimeOptions.create_params` with a near-heap-limit callback that stops the job; an allocating
+  PATCH answers 422 `js_heap_limit` and the node survives; script goals fail with `js_heap_limit`;
+  precedence is host fault > timeout > heap limit > depth limit > script error.
+- **Disconnect cancellation:** a drop guard cancels queued or running PATCH jobs when the client
+  connection closes (`h1_allow_half_closed(false)` on the HTTP server); queued jobs never start,
+  running scripts terminate promptly and the worker is freed; writes before the stop stay.
+- **Bounded queue:** a full `queue_capacity` queue refuses new PATCHes immediately with 503
+  `js_busy`; non-full queues still wait with queue time excluded from timeout; script goals wait for
+  room and never fail for a full queue.
+- **Docs, smoke and regression:** `Readme.md`, `docs/js-ops.md`, `deploy/rs3.service` and
+  `scripts/ci-smoke.sh` updated; existing JS ops, limits, script goals/replay, cluster and ACP
+  behaviour unchanged.
+
+**Requirements:** 6/6 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`quality.sh quick`, tests and mutation checks). No
+human UAT pending.
+
+---
+
 ## v0.3 M007 git-backed coding goals (Shipped: 2027-01-01)
 
 **Delivered:** A passing coding goal commits its files to a deterministic read-only git repository in

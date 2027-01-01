@@ -166,4 +166,77 @@ mod tests {
         let key = done["output"].as_str().unwrap();
         assert_eq!(value(&server, key), "149");
     }
+
+    #[test]
+    fn a_heap_exhausting_patch_is_422_and_the_node_survives() {
+        let dir = TempDir::new("scripts-heap");
+        let server = Server::start(&dir.0, None, &[]);
+        let pid = server.child.id();
+        let grow = "Deno.core.ops.op_rs3_insert('{\"marker\":\"1\"}'); \
+                    let a = []; while (true) a.push('x'.repeat(1 << 20))";
+        let seed = json!({"grow": grow, "m": "6*20"}).to_string();
+        server.request("POST", "/insert", &seed);
+        let (status, body) = server.request_status("PATCH", "/key/grow", "");
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            body,
+            r#"{"error":"js_heap_limit","message":"script exceeded the 67108864 byte heap limit"}"#
+        );
+        assert_eq!(value(&server, "marker"), "1");
+        assert_eq!(server.child.id(), pid);
+        let (status, body) = server.request_status("PATCH", "/key/m", "");
+        assert_eq!((status, body.as_str()), (200, "\"120\""));
+        assert_eq!(server.request("GET", "/", ""), "\"Welcome to rs3\"");
+    }
+
+    #[test]
+    fn a_disconnected_patch_client_stops_the_script_and_frees_the_worker() {
+        use std::io::Write;
+        use std::net::TcpStream;
+
+        let dir = TempDir::new("scripts-disconnect");
+        let server = Server::start(&dir.0, None, &[]);
+        let script = "Deno.core.ops.op_rs3_insert('{\"started\":\"1\"}'); \
+                      const end = Date.now() + 4000; \
+                      while (Date.now() < end) {} \
+                      Deno.core.ops.op_rs3_insert('{\"finished\":\"1\"}'); 'done'";
+        let seed = json!({"job": script, "m": "6*20"}).to_string();
+        server.request("POST", "/insert", &seed);
+        let mut stream = TcpStream::connect_timeout(
+            &(std::net::Ipv4Addr::LOCALHOST, server.port).into(),
+            Duration::from_secs(10),
+        )
+        .expect("connect to rs3");
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            stream,
+            "PATCH /key/job HTTP/1.1\r\nHost: rs3\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+        stream.flush().unwrap();
+        poll("the script to start", 10, || {
+            let (status, body) = server.request_status("GET", "/key/started", "");
+            match status {
+                200 => {
+                    assert_eq!(body, "\"1\"");
+                    Some(())
+                }
+                404 => None,
+                other => panic!("unexpected status {other}: {body}"),
+            }
+        });
+        let closed = Instant::now();
+        drop(stream);
+        let (status, body) = server.request_status("PATCH", "/key/m", "");
+        assert_eq!((status, body.as_str()), (200, "\"120\""));
+        let elapsed = closed.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the cancelled script held the worker for {elapsed:?}"
+        );
+        let (status, body) = server.request_status("GET", "/key/finished", "");
+        assert_eq!(status, 404, "finished was written after disconnect: {body}");
+    }
 }

@@ -1,5 +1,7 @@
 //! Runs one script on a fresh `JsRuntime` and stringifies its completion value.
 //! This module is free of actix-web.
+use std::sync::Arc;
+
 use deno_core::error::{CoreError, CoreErrorKind, JsError};
 use deno_core::{JsRuntime, RuntimeOptions, v8};
 
@@ -77,12 +79,22 @@ fn run_fresh(
     }
     let depth = ctx.depth;
     let logged = ctx.log.is_some();
+    let heap_limit_bytes = ctx.heap_limit_bytes;
+    let create_params = v8::Isolate::create_params().heap_limits(0, heap_limit_bytes);
     let mut rt = JsRuntime::try_new(RuntimeOptions {
         extensions: vec![rs3_ext::init(ctx)],
+        create_params: Some(create_params),
         ..Default::default()
     })
     .map_err(|e| creation_error(watch, depth, name, &e))?;
     let _registered = Registered::new(&watch.job, rt.v8_isolate().thread_safe_handle());
+    let heap_job = Arc::clone(&watch.job);
+    rt.add_near_heap_limit_callback(move |current_limit, _initial_limit| {
+        heap_job.stop_heap();
+        // Terminating the isolate does not end the allocation that reached the
+        // limit; raising the limit keeps V8 from aborting with a fatal OOM.
+        current_limit.saturating_mul(2)
+    });
     let script_error = |e: Box<JsError>| {
         // Debug-format the script-controlled name and error text (message and
         // stack) so control characters and newlines cannot forge log lines.

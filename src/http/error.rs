@@ -6,6 +6,8 @@
 //! `js_error` (422, the message is only the JS exception message),
 //! `js_depth_limit` (422, the message names the limit and the PATCH key chain),
 //! `js_timeout` (504, the message names the execution limit in milliseconds)
+//! `js_heap_limit` (422, the message names the heap limit in bytes),
+//! `js_busy` (503, the JS job queue is full),
 //! `goals_unavailable` (503, fixed message: the server has no database for goals)
 //! `unavailable` (503, fixed message: the cluster could not commit or confirm the request)
 //! `fragments_unavailable` (503, fixed message: a sealed goal's stream could not be rebuilt from enough fragments)
@@ -42,6 +44,13 @@ pub enum ApiError {
     /// the message naming the limit.
     #[error("{0}")]
     JsTimeout(String),
+    /// A script reached its V8 heap limit and was stopped. Carries the message
+    /// naming the limit.
+    #[error("{0}")]
+    JsHeapLimit(String),
+    /// The JS job queue is full.
+    #[error("{0}")]
+    JsBusy(String),
     /// The server runs without a database, so it has no goals.
     #[error("goals need a database; set STORAGE.PATH")]
     GoalsUnavailable,
@@ -127,6 +136,9 @@ impl From<ExecError> for ApiError {
             ExecError::Script { message } => ApiError::JsError(message),
             ExecError::DepthLimit { .. } => ApiError::JsDepthLimit(e.to_string()),
             ExecError::Timeout { .. } => ApiError::JsTimeout(e.to_string()),
+            ExecError::HeapLimit { .. } => ApiError::JsHeapLimit(e.to_string()),
+            ExecError::Busy => ApiError::JsBusy(e.to_string()),
+            ExecError::Cancelled => ApiError::Unavailable,
             ExecError::Unavailable | ExecError::Internal(_) => {
                 // `Internal` already displays with this prefix; log its bare detail.
                 let detail = match e {
@@ -151,13 +163,13 @@ impl ApiError {
     /// The machine-readable code placed in the `error` field.
     pub fn code(&self) -> &'static str {
         match self {
-            ApiError::Store(StoreError::NotFound(_)) => "not_found",
-            ApiError::Store(StoreError::MalformedJson(_)) => "malformed_json",
-            ApiError::Store(StoreError::InvalidInput(_)) => "invalid_input",
-            ApiError::Store(StoreError::Storage(_)) | ApiError::Internal => "internal",
-            ApiError::JsError(_) => "js_error",
-            ApiError::JsDepthLimit(_) => "js_depth_limit",
-            ApiError::JsTimeout(_) => "js_timeout",
+            ApiError::Store(e) => store_code(e),
+            ApiError::Internal => "internal",
+            ApiError::JsError(_)
+            | ApiError::JsDepthLimit(_)
+            | ApiError::JsTimeout(_)
+            | ApiError::JsHeapLimit(_)
+            | ApiError::JsBusy(_) => js_code(self),
             ApiError::GoalsUnavailable => "goals_unavailable",
             ApiError::Unavailable => "unavailable",
             ApiError::FragmentsUnavailable => "fragments_unavailable",
@@ -171,6 +183,28 @@ impl ApiError {
     }
 }
 
+/// The code of a client-visible store error.
+fn store_code(e: &StoreError) -> &'static str {
+    match e {
+        StoreError::NotFound(_) => "not_found",
+        StoreError::MalformedJson(_) => "malformed_json",
+        StoreError::InvalidInput(_) => "invalid_input",
+        StoreError::Storage(_) => "internal",
+    }
+}
+
+/// The code of a JavaScript execution error.
+fn js_code(e: &ApiError) -> &'static str {
+    match e {
+        ApiError::JsError(_) => "js_error",
+        ApiError::JsDepthLimit(_) => "js_depth_limit",
+        ApiError::JsTimeout(_) => "js_timeout",
+        ApiError::JsHeapLimit(_) => "js_heap_limit",
+        ApiError::JsBusy(_) => "js_busy",
+        _ => "internal",
+    }
+}
+
 impl ResponseError for ApiError {
     fn status_code(&self) -> StatusCode {
         match self {
@@ -181,6 +215,8 @@ impl ResponseError for ApiError {
             ApiError::JsError(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::JsDepthLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::JsTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
+            ApiError::JsHeapLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::JsBusy(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::GoalsUnavailable
             | ApiError::Unavailable
             | ApiError::NoQuorum

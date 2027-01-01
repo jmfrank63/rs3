@@ -1,14 +1,13 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.3
-milestone_name: M007 Git-backed coding goals
-status: Milestone v0.3 complete
-last_updated: "2027-01-01T09:35:00.000Z"
+milestone: v0.4
+milestone_name: M008 JS runtime hardening
+status: Milestone v0.4 complete
+last_updated: "2027-01-01T12:29:04.763Z"
 last_activity: 2027-01-01
-last_activity_desc: Milestone v0.3 completed and all phases verified
 progress:
-  total_phases: 5
-  completed_phases: 5
+  total_phases: 4
+  completed_phases: 4
   total_plans: 0
   completed_plans: 0
   percent: 100
@@ -21,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.3 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Milestone v0.4 M008 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: Milestone v0.3 complete
+Phase: Milestone v0.4 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2027-01-01 — Milestone v0.3 completed (phases 7–11, 17 requirements)
+Last activity: 2027-01-01 — Milestone v0.4 completed (phases 12–15, 6 requirements)
 
 ## Performance Metrics
 
@@ -79,12 +78,14 @@ Decisions carried into the next milestone:
 
 - Released crates only. rs3 stays a single crate, with the store and config injected (no globals).
 - The JSON error contract `{"error","message"}` uses stable codes; outcomes are decided by reason, never by message text.
-- The JS limits are set in code (depth 4, timeout 5000 ms) and clamped.
+- The JS limits are set in code (depth 4, timeout 5000 ms, heap limit 64 MiB) and clamped.
 - Normal builds use the protected V8 platform; the unprotected platform is for tests only.
 - Deployment is native on one Linux server under systemd, with no container images.
 - M007 adds `src/git.rs` and `src/http/git.rs`: deterministic git objects in replicated redb
   tables included in the Raft snapshot image, a read-only dumb HTTP route behind the read barrier,
   and journaled commit intent/result records with an idempotent `Command::CommitRepo`.
+- M008 adds a V8 heap limit per runtime (`js_heap_limit`), client-disconnect cancellation for PATCH
+  jobs, and a fail-fast queue that answers 503 `js_busy` while script goals retry.
 
 ### Pending Todos
 

@@ -1446,6 +1446,7 @@ impl Goals {
                 return Err(JournalError::Storage(ExecError::Unavailable.to_string()));
             }
             (None, Err(ExecError::Timeout { .. })) => Err(ScriptFailure::JsTimeout),
+            (None, Err(ExecError::HeapLimit { .. })) => Err(ScriptFailure::JsHeapLimit),
             (None, Ok(_) | Err(ExecError::Script { .. } | ExecError::DepthLimit { .. }))
                 if !log.fully_replayed() =>
             {
@@ -2526,7 +2527,7 @@ mod tests {
     // ---- script goals ----
 
     use crate::journal::OpError;
-    use crate::js::{JsSettings, dedicated_executor, test_executor};
+    use crate::js::{JsSettings, block_on, dedicated_executor, test_executor};
 
     struct Rig {
         _dir: TempDir,
@@ -2703,6 +2704,78 @@ mod tests {
         let id = r.script("while (true) {}");
         drain(&r.goals);
         assert_eq!(status(&r.goals, id), st("failed", None, Some("js_timeout")));
+    }
+
+    #[test]
+    fn a_script_that_exceeds_the_heap_limit_fails_with_js_heap_limit() {
+        let js = dedicated_executor(JsSettings {
+            workers: 1,
+            queue_capacity: 4,
+            heap_limit_bytes: crate::js::MIN_HEAP_LIMIT_BYTES,
+            ..JsSettings::default()
+        });
+        let r = rig_with(js, true);
+        let bad = r.script("let a = []; while (true) a.push('x'.repeat(1 << 20))");
+        let good = r.script("6 * 7");
+        drain(&r.goals);
+        assert_eq!(
+            status(&r.goals, bad),
+            st("failed", None, Some("js_heap_limit"))
+        );
+        assert_eq!(status(&r.goals, good), st("done", Some("42"), None));
+    }
+
+    #[test]
+    fn a_script_goal_waits_for_room_when_the_js_queue_is_full() {
+        let exec = dedicated_executor(JsSettings {
+            workers: 1,
+            queue_capacity: 1,
+            timeout_ms: 5000,
+            ..JsSettings::default()
+        });
+        let r = rig_with(exec.clone(), true);
+        let id = r.script("6 * 7");
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let blocker = {
+            let exec = exec.clone();
+            std::thread::spawn(move || {
+                block_on(exec.run(move || {
+                    started_tx.send(()).expect("blocker started");
+                    gate_rx.recv().expect("gate released");
+                    Ok("blocked".to_owned())
+                }))
+            })
+        };
+        started_rx.recv().expect("blocker started");
+        // A job that stays queued (cancelled by dropping its future) occupies
+        // the single queue slot while the worker is blocked.
+        let queued = block_on(async {
+            tokio::time::timeout(
+                Duration::from_millis(50),
+                exec.run(|| Ok("probe".to_owned())),
+            )
+            .await
+        });
+        assert!(queued.is_err(), "the probe job was not queued: {queued:?}");
+        let (claimed_tx, claimed_rx) = std::sync::mpsc::channel::<()>();
+        let goal_thread = {
+            let goals = r.goals.clone();
+            std::thread::spawn(move || {
+                let goal = goals.next_goal().expect("goal queued");
+                claimed_tx.send(()).expect("goal claimed");
+                goals.run(goal);
+            })
+        };
+        claimed_rx.recv().expect("goal claimed");
+        std::thread::sleep(Duration::from_millis(50));
+        gate_tx.send(()).expect("release blocker");
+        assert_eq!(
+            blocker.join().expect("blocker thread"),
+            Ok("blocked".to_owned())
+        );
+        goal_thread.join().expect("goal thread");
+        assert_eq!(status(&r.goals, id), st("done", Some("42"), None));
     }
 
     #[test]
