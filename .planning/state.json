@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.4",
+  "milestone": "v0.5",
   "phases": [
     {
       "number": "1",
@@ -77,6 +77,26 @@
       "number": "15",
       "name": "Docs, release smoke and regression checks",
       "status": "complete"
+    },
+    {
+      "number": "16",
+      "name": "Versioned /v2 API and Promise/async PATCH results",
+      "status": "pending"
+    },
+    {
+      "number": "17",
+      "name": "rs3 JS facade and config aliases/defaults",
+      "status": "pending"
+    },
+    {
+      "number": "18",
+      "name": "Structured request logging and release profile tuning",
+      "status": "pending"
+    },
+    {
+      "number": "19",
+      "name": "Documentation and regression checks",
+      "status": "pending"
     }
   ],
   "next": {
@@ -84,5 +104,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-01T12:29:04.768Z"
+  "updated_at": "2027-01-01T16:31:00.000Z"
 }
