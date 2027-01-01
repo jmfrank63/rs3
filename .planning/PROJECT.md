@@ -22,25 +22,26 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.4 M008 JS runtime hardening: shipped 2027-01-01.** The v0.2 toolchain modernization shipped on
-2026-10-21 and v0.3 M007 (git-backed coding goals) shipped on 2027-01-01. Since v0.2, milestones
-M002–M007 completed build-order steps 2–8 of `docs/distributed-design.md`: Raft clustering,
-Reed-Solomon sealing, the T3 Code ACP adapter, a real local model with durable thinking, the coding
-loop as a durable goal and deterministic git-backed coding goals. The repository is on Rust 1.99.1 /
+**v0.5 M009 API v2 and operations: in progress.** The v0.2 toolchain modernization shipped on
+2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, and v0.4 M008 (JS runtime
+hardening) shipped on 2027-01-01. Since v0.2, milestones M002–M008 completed build-order steps 2–8
+of `docs/distributed-design.md` and hardened the JS runtime. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.4 M008 JS runtime hardening (shipped 2027-01-01)
+## Current Milestone: v0.5 M009 API v2 and operations
 
-**Goal:** A misbehaving script or a burst of PATCH requests can no longer abort or pin the JS pool:
-every runtime has a V8 heap limit, a client disconnect cancels its PATCH job, and a full job queue
-answers 503 `js_busy` immediately.
+**Goal:** rs3 gets a clean `/v2` store API with plain JSON responses, Promise/async PATCH results and
+an `rs3` JavaScript facade, plus structured JSON request logs, safe host/port defaults with
+`SERVER__HOST`/`SERVER__PORT` aliases and a tuned release profile.
 
 **Target features:**
-- a V8 heap limit in every runtime, stopping an allocating script with 422 `js_heap_limit` (JSHD-01);
-- client-disconnect cancellation of queued and running PATCH jobs (JSHD-02);
-- a bounded queue that answers 503 `js_busy` immediately when full, with script goals retrying
-  (JSHD-03);
-- docs, release smoke coverage and unchanged existing behaviour (DOCS-01, SMOKE-01, REG-01).
+- a versioned `/v2` store API with plain JSON objects and arrays (APIV-01);
+- PATCH resolves Promise and async script results (APIV-02);
+- an `rs3` JavaScript facade object wrapping the five store ops (APIV-03);
+- structured JSON request logging on stderr (OPS-01);
+- `SERVER__HOST`/`SERVER__PORT` aliases with loopback defaults (OPS-02);
+- release profile tuning with thin LTO and stripped symbols (OPS-04);
+- docs and regression coverage for unchanged legacy behaviour (DOCS-01, REG-01).
 
 ## Next Milestone Goals
 
@@ -53,12 +54,10 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
   - serving git repositories over HTTP (FUT-04).
 - **JS runtime hardening:**
   - a startup snapshot (JSHD-04), deferred from M008.
-- **API evolution and ops:**
-  - APIV-01..03;
-  - structured logging (OPS-01);
-  - the `SERVER__HOST` alias (OPS-02);
-  - extra CI jobs (OPS-03);
-  - release profile tuning (OPS-04).
+- **Operations and API follow-ups:**
+  - extra CI jobs (OPS-03), blocked because `ci.yml` is pinned;
+  - VS Code / LSP-style access (FUT-02);
+  - workspace snapshots and export from the agent-OS memo (RS-28).
 - **Carry-over from v0.2:**
   - run the remaining human checks (06-UAT on a real server, the 02-UAT dotenv-file checks);
   - merge `modernize-toolchain` into `main`, which brings `LICENSE`;
@@ -100,20 +99,24 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **JSHD-01**: Every script runtime has a V8 heap limit and stops with 422 `js_heap_limit` instead of aborting the node
-- [x] **JSHD-02**: A client disconnect cancels its PATCH job, queued or running, promptly and without touching the store further
-- [x] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately, and script goals retry without failing
-- [x] **SMOKE-01**: `scripts/ci-smoke.sh` checks that the release binary survives a heap-exhausting PATCH
-- [x] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit, disconnect cancel and `js_busy`
-- [x] **REG-01**: Existing JS ops, limits, script goals, replay, cluster and ACP behaviour are unchanged
+- [ ] **APIV-01**: A `/v2` store API returns plain JSON objects and arrays; legacy routes stay unchanged
+- [ ] **APIV-02**: PATCH resolves Promise and async script results, rejects and never-settling promises fail as `js_error`, and existing limits still hold
+- [ ] **APIV-03**: Every script runtime provides an `rs3` facade over the five store ops while `Deno.core.ops.*` stays available
+- [ ] **OPS-01**: Every HTTP request writes one structured JSON log line to stderr
+- [ ] **OPS-02**: `SERVER__HOST` and `SERVER__PORT` work as environment aliases and host/port default to `127.0.0.1:5000`
+- [ ] **OPS-04**: The release profile uses thin LTO and strips symbols without changing behaviour
+- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document `/v2`, the facade, Promise results, aliases, logs and the release profile
+- [ ] **REG-01**: Legacy routes, ops, limits, goals, cluster, sessions and ACP keep working
 
 ### Out of Scope
 
 - `experiments/`, `aws/` — left untouched in v0.2. The one exception is the deleted stale `experiments/web_scrape_s3_api/Cargo.lock`, which triggered Dependabot alerts. The MSc-era `Vagrantfile` (an Ubuntu 20.04 VM provisioned with the deleted `docker_rs3/` Ansible playbook) was deleted on 2026-12-01 (RS-10); it is kept at tag `msc`
 - Container images — dropped on 2026-10-21: rs3 ships as a native binary on a single Linux server (see Key Decisions)
-- Git integration / serving repos over HTTP — future milestone (FUT-01, FUT-04); keep architecture open for it
+- Extra CI jobs (OPS-03) — `.github/workflows/ci.yml` is pinned by the repository guards and the agent rules forbid editing it
+- Startup snapshot (JSHD-04) — deferred; riskier deno_core/V8 integration
 - VS Code integration / LSP-style access — future milestone (FUT-02)
-- TypeScript execution via tsc-rs — future milestone (FUT-03); JS runtime layer should be swappable/extendable
+- Changing legacy v0 response bodies — backwards compatibility requirement
+- Authentication, TLS or new server dependencies — not in this milestone
 - Workspace split into multiple crates — single binary crate unless clearly justified (each extra test binary re-links V8)
 - Persistence / new store features — not planned. The store stays in memory and is empty after every restart. v0.2 was a modernization, not a feature milestone
 
@@ -197,4 +200,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after completing milestone v0.4 M008 JS runtime hardening*
+*Last updated: 2027-01-01 after starting milestone v0.5 M009 API v2 and operations*
