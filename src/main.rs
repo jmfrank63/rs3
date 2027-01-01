@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use actix_web::{App, HttpServer, web};
+use actix_web::{App, HttpServer, middleware, web};
 use rs3::config::Settings;
 use rs3::goals::Goals;
 use rs3::model::{Candle, Engine};
@@ -135,7 +135,9 @@ async fn run() -> Result<(), String> {
     });
     let raft = cluster.map(|node| rs3::http::raft::configure(web::Data::from(node), fragments));
     let server = HttpServer::new(move || {
-        let app = App::new().configure(cfg.clone());
+        let app = App::new()
+            .wrap(middleware::from_fn(rs3::http::log::request_log))
+            .configure(cfg.clone());
         match &raft {
             Some(raft) => app.configure(raft.clone()),
             None => app,
