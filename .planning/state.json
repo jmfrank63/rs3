@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
+  "milestone": "v0.3",
   "phases": [
     {
       "number": "1",
@@ -11,7 +11,7 @@
     {
       "number": "2",
       "name": "HTTP API Port & Error Handling",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "3",
@@ -31,13 +31,13 @@
     {
       "number": "6",
       "name": "Native Deployment & Documentation",
-      "status": "in_progress"
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-10-21T12:10:45.082Z"
+  "updated_at": "2027-01-01T08:27:10.856Z"
 }
