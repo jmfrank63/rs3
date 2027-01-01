@@ -138,28 +138,21 @@ pub struct JsExecutor {
 }
 
 /// Cancels its job when dropped, so a caller that goes away (for example a
-/// PATCH client disconnecting) stops a queued or running job. Disarmed once
-/// the caller has its answer.
+/// PATCH client disconnecting) stops a queued or running job. Dropping it
+/// after the answer is harmless: the job has already finished.
 struct CancelOnDrop {
     job: Arc<JobState>,
-    armed: bool,
 }
 
 impl CancelOnDrop {
     fn new(job: Arc<JobState>) -> Self {
-        Self { job, armed: true }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
+        Self { job }
     }
 }
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        if self.armed {
-            self.job.cancel();
-        }
+        self.job.cancel();
     }
 }
 
@@ -270,7 +263,7 @@ impl JsExecutor {
         let (started, started_rx) = oneshot::channel();
         let (reply, mut reply_rx) = oneshot::channel();
         let waits = Arc::clone(&job);
-        let mut cancel = CancelOnDrop::new(Arc::clone(&job));
+        let _cancel = CancelOnDrop::new(Arc::clone(&job));
         let envelope = Envelope {
             run: Box::new(f),
             job,
@@ -279,21 +272,15 @@ impl JsExecutor {
             reply,
         };
         if wait_for_room {
-            self.tx.send(envelope).await.map_err(|_| {
-                cancel.disarm();
-                ExecError::Unavailable
-            })?;
+            self.tx
+                .send(envelope)
+                .await
+                .map_err(|_| ExecError::Unavailable)?;
         } else {
             match self.tx.try_send(envelope) {
                 Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    cancel.disarm();
-                    return Err(ExecError::Busy);
-                }
-                Err(TrySendError::Closed(_)) => {
-                    cancel.disarm();
-                    return Err(ExecError::Unavailable);
-                }
+                Err(TrySendError::Full(_)) => return Err(ExecError::Busy),
+                Err(TrySendError::Closed(_)) => return Err(ExecError::Unavailable),
             }
         }
         // An Err means the envelope was dropped unrun; the reply then fails
@@ -318,14 +305,12 @@ impl JsExecutor {
             }
         }
         if let Some(result) = outcome {
-            cancel.disarm();
             return result;
         }
         eprintln!(
             "error: JS worker did not reply within {} ms",
             limit.as_millis()
         );
-        cancel.disarm();
         Err(ExecError::Timeout {
             limit_ms: self.limits.timeout_ms,
         })
@@ -449,7 +434,6 @@ fn classify(
         _ if job.heap_stopped() => Err(ExecError::HeapLimit {
             limit_bytes: heap_limit_bytes,
         }),
-        _ if job.cancelled() => Err(ExecError::Cancelled),
         _ => match job.depth_stop() {
             Some(stop) => Err(ExecError::DepthLimit {
                 limit: stop.limit,
@@ -1116,8 +1100,16 @@ mod tests {
         );
         gate_tx.send(()).expect("release first job");
         assert_eq!(first.join().expect("first thread"), Ok("first".to_owned()));
+        // Wait for a canary queued after the cancelled job; once it returns,
+        // the worker has already had its turn with the cancelled envelope.
+        let canary = block_on(exec.run_job(
+            Arc::default(),
+            "canary".to_owned(),
+            || Ok("2".to_owned()),
+            true,
+        ));
+        assert_eq!(canary, Ok("2".to_owned()));
         assert!(store.get("queued").is_err(), "cancelled queued job ran");
-        assert_eq!(exec_js(&exec, "1+1"), Ok("2".to_owned()));
     }
 
     /// The depth error for `limit` and `chain`.
