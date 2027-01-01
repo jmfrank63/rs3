@@ -1,5 +1,39 @@
 # Milestones
 
+## v0.3 M007 git-backed coding goals (Shipped: 2027-01-01)
+
+**Delivered:** A passing coding goal commits its files to a deterministic read-only git repository in
+rs3's replicated store and serves it over HTTP for `git clone`, with journaled intent/result records,
+conflict handling, cluster replication/failover/sealing and smoke/docs coverage.
+
+**Phases completed:** 5 phases (7–11), 17 requirements.
+
+**Key accomplishments:**
+- **Deterministic git writer:** `src/git.rs` builds blobs, trees and a root commit with fixed
+  author/committer `rs3 <rs3@localhost> 0 +0000` and epoch 0, using pure-Rust SHA-1 and zlib; the
+  same goal on two fresh nodes yields the same commit id and object bytes.
+- **Replicated repository store:** repository objects and refs live in redb tables included in the
+  Raft snapshot image, and `Command::CommitRepo` writes objects and sets `refs/heads/main`
+  idempotently, refusing a conflicting ref.
+- **Journaled external action:** coding goals record `CommitIntent` then `CommitResult` around the
+  action and `CodeEnd`; `GET /goals/{id}` reports `commit` and `repository` only after the result,
+  and a conflicting ref ends `failed` with `commit_conflict`. Crashes after intent or after action
+  resume byte-identically with one commit.
+- **Read-only dumb HTTP:** `GET /git/goal-{id}/info/refs`, `/HEAD` and `/objects/{xx}/{yyyy...}`
+  serve the repository behind the cluster read barrier; writes answer 405, unknown repositories and
+  unsafe paths 404, and real `git clone` works through every node, after restart, failover and
+  sealing.
+- **Safety and delivery:** unsafe file names (empty, absolute, `..`, `.git`) are rejected as rule
+  violations and fed back; `tests/git.rs`, cluster failover tests, `scripts/ci-smoke.sh` clone checks,
+  `Readme.md` and `docs/distributed-design.md` step 8 cover the feature.
+
+**Requirements:** 17/17 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`quality.sh quick`, CI required checks, git and cluster
+tests). No human UAT pending.
+
+---
+
 ## v0.2 rs3 toolchain modernization (Shipped: 2026-10-21)
 
 **Delivered:** rs3 moved from Rust 1.56 / edition 2018 on git and beta dependencies to Rust 1.99.1 / edition 2024 on released crates only. Every HTTP route and the JS-executes-against-the-store behaviour still work. It gained JSON errors, hard limits for runaway scripts, an x86_64 CI gate and native deployment with an example hardened systemd unit.

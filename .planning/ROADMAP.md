@@ -3,7 +3,7 @@
 ## Milestones
 
 - ✅ **v0.2 rs3 toolchain modernization**: Phases 1-6 (shipped 2026-10-21, override closeout with human UAT pending for phases 2 and 6). Archive: [milestones/v0.2-ROADMAP.md](milestones/v0.2-ROADMAP.md)
-- 🚧 **v0.3 M007 Git-backed coding goals**: Phases 7-11 (in progress)
+- ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
 
 ## Phases
 
@@ -19,11 +19,17 @@
 
 </details>
 
-### 🚧 v0.3 M007 Git-backed coding goals (In Progress)
+### ✅ v0.3 M007 Git-backed coding goals (Shipped: 2027-01-01)
 
 **Milestone Goal:** A coding goal that ends in `success` commits its files to a git repository kept in
 rs3's replicated store and serves it read-only over HTTP so `git clone` works, with the commit
 journaled as the first external action and never repeated on restart or failover.
+
+- [x] Phase 7: Deterministic git commits and replicated repository storage — completed 2027-01-01
+- [x] Phase 8: Read-only dumb HTTP serving and git clone on one node — completed 2027-01-01
+- [x] Phase 9: Journaled commit intent and result — completed 2027-01-01
+- [x] Phase 10: Cluster replication, failover, sealing and read-only enforcement — completed 2027-01-01
+- [x] Phase 11: File-name safety, smoke, docs and regression checks — completed 2027-01-01
 
 #### Phase 7: Deterministic git commits and replicated repository storage
 
@@ -96,8 +102,8 @@ goals, and all existing behaviour is unchanged.
 | 4. CI Gate on x86_64 | v0.2 | 2/2 | Complete | 2026-10-21 |
 | 5. JS Execution Limits | v0.2 | 3/3 | Complete | 2026-10-21 |
 | 6. Native Deployment & Documentation | v0.2 | 2/2 | Executed; human UAT pending | - |
-| 7. Deterministic git commits and replicated repository storage | v0.3 | 0/0 | Not started | - |
-| 8. Read-only dumb HTTP serving and git clone on one node | v0.3 | 0/0 | Not started | - |
-| 9. Journaled commit intent and result | v0.3 | 0/0 | Not started | - |
-| 10. Cluster replication, failover, sealing and read-only enforcement | v0.3 | 0/0 | Not started | - |
-| 11. File-name safety, smoke, docs and regression checks | v0.3 | 0/0 | Not started | - |
+| 7. Deterministic git commits and replicated repository storage | v0.3 | 0/0 | Complete | 2027-01-01 |
+| 8. Read-only dumb HTTP serving and git clone on one node | v0.3 | 0/0 | Complete | 2027-01-01 |
+| 9. Journaled commit intent and result | v0.3 | 0/0 | Complete | 2027-01-01 |
+| 10. Cluster replication, failover, sealing and read-only enforcement | v0.3 | 0/0 | Complete | 2027-01-01 |
+| 11. File-name safety, smoke, docs and regression checks | v0.3 | 0/0 | Complete | 2027-01-01 |
