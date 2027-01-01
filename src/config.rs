@@ -8,8 +8,10 @@
 //! `STORAGE.PATH`, `SCHEDULER.WORKERS`, `MODEL.TOKENS_PER_SECOND`, `MODEL.PATH`,
 //! `MODEL.TOKENIZER`, `MODEL.THREADS` (default 4), `MODEL.REPLIES`, `CHECKER.RECYCLE_AFTER`
 //! (default 50, a positive integer), `CHECKER.CACHE`, `CHECKER.PATH` and the `CLUSTER.*` keys
-//! (case-insensitive) are used. `MODEL.PATH` and `MODEL.TOKENIZER` go together. Both server keys are required: there are no
-//! defaults, and missing or invalid values are an error. Without `STORAGE.PATH`
+//! (case-insensitive) are used. `MODEL.PATH` and `MODEL.TOKENIZER` go together. The
+//! environment also accepts `SERVER__HOST` and `SERVER__PORT` as aliases for the dotted
+//! server keys. Server host and port default to `127.0.0.1` and `5000`; invalid values are
+//! an error. Without `STORAGE.PATH`
 //! the store keeps its data in memory only. `SCHEDULER.WORKERS` (default 2) and
 //! `MODEL.TOKENS_PER_SECOND` (default 1000) must be positive integers.
 use std::ffi::OsString;
@@ -45,8 +47,35 @@ const CONFIG_KEYS: [&str; 18] = [
 /// Address the HTTP server binds to.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct ServerSettings {
+    /// `SERVER.HOST` / `SERVER__HOST`; defaults to loopback.
+    #[serde(default = "default_host")]
     pub host: String,
+    /// `SERVER.PORT` / `SERVER__PORT`; defaults to 5000.
+    #[serde(default = "default_port")]
     pub port: u16,
+}
+
+/// Default bind host: loopback, as the documentation recommends.
+const DEFAULT_HOST: &str = "127.0.0.1";
+
+/// Default bind port.
+const DEFAULT_PORT: u16 = 5000;
+
+fn default_host() -> String {
+    DEFAULT_HOST.to_owned()
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self {
+            host: default_host(),
+            port: default_port(),
+        }
+    }
 }
 
 /// Where the store keeps its data.
@@ -237,6 +266,7 @@ pub struct Settings {
 
 #[derive(Deserialize)]
 struct RawSettings {
+    #[serde(default)]
     server: ServerSettings,
     #[serde(default)]
     storage: StorageSettings,
@@ -268,9 +298,10 @@ struct RawSettings {
 /// Only the exact keys in `CONFIG_KEYS` (after lowercasing) are kept, so
 /// unrelated variables (`SERVER`, `PATH`, ...) and deeper or unknown `server.*`
 /// names (`SERVER.HOST.X`, `SERVER.OTHER`) cannot collide with the settings
-/// tables. The accepted names are the dotted `SERVER.HOST` / `SERVER.PORT` /
-/// `STORAGE.PATH` (in any case); there is no double-underscore alias. The
-/// returned keys are lowercase.
+/// tables. The accepted names are the dotted keys (in any case). In the
+/// environment only, `SERVER__HOST` and `SERVER__PORT` are aliases for
+/// `server.host` and `server.port`; the dotenv file keeps accepting dotted
+/// names. The returned keys are lowercase.
 ///
 /// This function is pure: it touches neither the process environment nor the
 /// filesystem.
@@ -291,7 +322,12 @@ where
     }
     for (key, value) in env {
         if let (Ok(key), Ok(value)) = (key.into_string(), value.into_string()) {
-            vars.insert(key.to_ascii_lowercase(), value);
+            let key = match key.to_ascii_lowercase().as_str() {
+                "server__host" => "server.host".to_owned(),
+                "server__port" => "server.port".to_owned(),
+                other => other.to_owned(),
+            };
+            vars.insert(key, value);
         }
     }
     vars.retain(|key, _| CONFIG_KEYS.contains(&key.as_str()));
@@ -703,15 +739,18 @@ mod tests {
     }
 
     #[test]
-    fn missing_port_is_error() {
-        let e = Settings::from_map(vars(&[("SERVER.HOST", "h")])).unwrap_err();
-        assert!(e.to_string().contains("port"), "unexpected error: {e}");
+    fn missing_port_defaults_to_5000() {
+        let s = Settings::from_map(vars(&[("SERVER.HOST", "h")])).unwrap();
+        assert_eq!(s.server.host, "h");
+        assert_eq!(s.server.port, 5000);
     }
 
     #[test]
-    fn missing_server_is_error() {
-        let e = Settings::from_map(vars(&[])).unwrap_err();
-        assert!(e.to_string().contains("server"), "unexpected error: {e}");
+    fn missing_server_defaults_to_loopback_5000() {
+        let s = Settings::from_map(vars(&[])).unwrap();
+        assert_eq!(s.server, ServerSettings::default());
+        assert_eq!(s.server.host, "127.0.0.1");
+        assert_eq!(s.server.port, 5000);
     }
 
     #[test]
@@ -724,9 +763,56 @@ mod tests {
 
     #[test]
     fn underscore_names_are_not_mapped() {
-        // The shell-friendly SERVER_HOST alias is deferred (OPS-02), not silently accepted.
-        let r = Settings::from_map(vars(&[("SERVER_HOST", "h"), ("SERVER_PORT", "1")]));
-        assert!(r.is_err(), "underscore names were mapped: {r:?}");
+        // Single underscores stay invalid; the environment alias is the double underscore.
+        let s = Settings::from_map(vars(&[("SERVER_HOST", "h"), ("SERVER_PORT", "1")])).unwrap();
+        assert_eq!(s.server, ServerSettings::default());
+    }
+
+    #[test]
+    fn double_underscore_env_aliases_configure_server() {
+        let merged = merge_dotenv_env(
+            None::<Vec<dotenvy::Result<(String, String)>>>,
+            env(&[("SERVER__HOST", "h"), ("SERVER__PORT", "1")]),
+        )
+        .unwrap();
+        let s = Settings::from_map(merged).unwrap();
+        assert_eq!(s.server.host, "h");
+        assert_eq!(s.server.port, 1);
+        let lower = merge_dotenv_env(
+            None::<Vec<dotenvy::Result<(String, String)>>>,
+            env(&[("server__host", "l"), ("server__port", "2")]),
+        )
+        .unwrap();
+        let s = Settings::from_map(lower).unwrap();
+        assert_eq!(s.server.host, "l");
+        assert_eq!(s.server.port, 2);
+    }
+
+    #[test]
+    fn env_alias_overrides_dotenv() {
+        let merged = merge_dotenv_env(
+            Some(dotenvy::from_read_iter(
+                "SERVER.HOST=file\nSERVER.PORT=3\n".as_bytes(),
+            )),
+            env(&[("SERVER__HOST", "env")]),
+        )
+        .unwrap();
+        let s = Settings::from_map(merged).unwrap();
+        assert_eq!(s.server.host, "env");
+        assert_eq!(s.server.port, 3);
+    }
+
+    #[test]
+    fn dotenv_alias_is_not_mapped() {
+        let merged = merge_dotenv_env(
+            Some(dotenvy::from_read_iter(
+                "SERVER__HOST=file\nSERVER__PORT=4\n".as_bytes(),
+            )),
+            env(&[]),
+        )
+        .unwrap();
+        let s = Settings::from_map(merged).unwrap();
+        assert_eq!(s.server, ServerSettings::default());
     }
 
     #[test]

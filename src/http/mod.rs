@@ -8,8 +8,10 @@ pub mod error;
 pub mod git;
 pub mod goals;
 pub mod kv;
+pub mod log;
 pub mod raft;
 pub mod sessions;
+pub mod v2;
 
 /// Build the app configuration for one shared `AppState`.
 ///
@@ -24,6 +26,7 @@ pub fn configure(state: AppState) -> impl Fn(&mut web::ServiceConfig) + Clone + 
             .service(status)
             .service(patch_key)
             .configure(kv::configure)
+            .configure(v2::configure)
             .configure(git::configure)
             .configure(goals::configure)
             .configure(sessions::configure);
@@ -60,6 +63,16 @@ pub async fn patch_key(
     let key = path.into_inner();
     kv::read_barrier(&state).await?;
     let source = state.store.get(&key)?;
+    let out = run_patch(&state, key, source).await?;
+    Ok(HttpResponse::Ok().json(out))
+}
+
+/// Run one PATCH script on the JS pool, committing writes through Raft when clustered.
+pub(super) async fn run_patch(
+    state: &AppState,
+    key: String,
+    source: String,
+) -> Result<String, ApiError> {
     let store = state.store.clone();
     let out = match &state.cluster {
         Some(node) => {
@@ -71,7 +84,7 @@ pub async fn patch_key(
         }
         None => state.js.execute(store, key, source).await?,
     };
-    Ok(HttpResponse::Ok().json(out))
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1096,7 +1109,7 @@ pub(crate) mod tests {
         let cases: [(&str, &str, &[u8]); 5] = [
             ("s1", "let a = 1;", br#""undefined""#),
             ("s2", "({a:1})", br#""[object Object]""#),
-            ("s3", "Promise.resolve(1)", br#""[object Promise]""#),
+            ("s3", "Promise.resolve(1)", br#""1""#),
             ("s4", "''", br#""""#),
             ("s5", "", br#""undefined""#),
         ];
@@ -1110,6 +1123,92 @@ pub(crate) mod tests {
             assert_eq!(code, StatusCode::OK, "script {v:?}");
             assert_eq!(body, web::Bytes::from_static(want), "script {v:?}");
         }
+    }
+
+    #[actix_web::test]
+    async fn patch_resolves_promises_and_async_functions() {
+        let state = seeded(&[
+            ("p1", "Promise.resolve(6*20)"),
+            ("p2", "(async () => 6 * 20)()"),
+            ("p3", "Promise.resolve().then(() => 120)"),
+            (
+                "p4",
+                "Promise.resolve().then(() => { \
+                    Deno.core.ops.op_rs3_insert('{\"fromPromise\":\"yes\"}'); return 'done' })",
+            ),
+        ]);
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        for (key, want) in [("p1", "120"), ("p2", "120"), ("p3", "120"), ("p4", "done")] {
+            let (code, body) = send(&app, patch_req(key).to_request()).await;
+            assert_eq!(code, StatusCode::OK, "{key}");
+            let got: String = serde_json::from_slice(&body).unwrap();
+            assert_eq!(got, want, "{key}");
+        }
+        assert_eq!(state.store.get("fromPromise"), Ok("yes".to_owned()));
+    }
+
+    #[actix_web::test]
+    async fn patch_rejected_and_unsettled_promises_are_422_js_error() {
+        let state = seeded(&[
+            ("reject", "Promise.reject(new Error('boom'))"),
+            ("pending", "new Promise(() => {})"),
+        ]);
+        let app = atest::init_service(App::new().configure(configure(state))).await;
+        let resp = atest::call_service(&app, patch_req("reject").to_request()).await;
+        let body = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "js_error").await;
+        assert_eq!(body["message"], "Uncaught Error: boom");
+        let resp = atest::call_service(&app, patch_req("pending").to_request()).await;
+        let body = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "js_error").await;
+        assert_eq!(body["message"], "Uncaught Error: promise did not settle");
+    }
+
+    #[actix_web::test]
+    async fn pending_promise_infinite_microtasks_is_still_504() {
+        let state = timeout_state(
+            1,
+            300,
+            &[("loop", "const f = () => Promise.resolve().then(f); f()")],
+        );
+        let app = atest::init_service(App::new().configure(configure(state))).await;
+        let start = std::time::Instant::now();
+        let resp = atest::call_service(&app, patch_req("loop").to_request()).await;
+        let elapsed = start.elapsed();
+        assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(atest::read_body(resp).await, timeout_body(300));
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "{elapsed:?}"
+        );
+    }
+
+    #[actix_web::test]
+    async fn patch_exposes_the_rs3_facade_and_keeps_the_ops() {
+        let state = seeded(&[
+            ("k", "value"),
+            ("nested", "rs3.get('k')"),
+            (
+                "facade",
+                "rs3.insert({a: '1'}); rs3.insert({b: '2'}); rs3.delete('a')",
+            ),
+            ("list", "JSON.stringify(rs3.list())"),
+            ("patch", "rs3.patch('nested')"),
+            ("ops", "Deno.core.ops.op_rs3_get('k')"),
+        ]);
+        let app = atest::init_service(App::new().configure(configure(state))).await;
+        let (code, body) = send(&app, patch_req("facade").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, web::Bytes::from_static(br#""1""#));
+        let (code, body) = send(&app, patch_req("patch").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, web::Bytes::from_static(br#""value""#));
+        let (code, body) = send(&app, patch_req("ops").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, web::Bytes::from_static(br#""value""#));
+        let (code, body) = send(&app, patch_req("list").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        let got: String = serde_json::from_slice(&body).unwrap();
+        let entries: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(entries.as_array().map(Vec::len), Some(7));
     }
 
     #[actix_web::test]

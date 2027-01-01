@@ -95,7 +95,10 @@ pinned Qwen3-0.6B files (several hundred MB, needs `curl`) into
 `SERVER.HOST` is not a valid shell variable name, so a bare
 `SERVER.HOST=127.0.0.1 SERVER.PORT=5000 cargo run` is not an assignment: bash
 tries to run it as a command and reports `command not found` (exit 127).
-`env` passes the dotted names to the program instead.
+`env` passes the dotted names to the program instead. The environment aliases
+`SERVER__HOST` and `SERVER__PORT` work as plain shell assignments:
+`SERVER__HOST=127.0.0.1 SERVER__PORT=5000 cargo run --release --locked`. With
+neither setting, rs3 listens on `127.0.0.1:5000`.
 
 Alternatively, copy `env.example` (`SERVER.HOST=localhost`,
 `SERVER.PORT=5000`) to a dotenv file named `.env` in the repo root and run
@@ -119,9 +122,11 @@ startup. `MODEL.REPLIES` is a JSON file holding a list of strings: the k-th mode
 running out ends a coding goal `llm_error`. It stands in for the model and is refused together with
 `MODEL.PATH`.
 The names are
-case-insensitive (`SERVER.HOST`, `server.host` and `Server.Port` all work), but
-the dot is required: underscore names such as `SERVER_HOST` and `SERVER_PORT`
-are not read. `CLUSTER.SNAPSHOT_EVERY` (default 10000, must be positive) is
+case-insensitive (`SERVER.HOST`, `server.host` and `Server.Port` all work).
+The dotenv file and dotted environment names use the dot; single-underscore
+names such as `SERVER_HOST` and `SERVER_PORT` are ignored. In the environment,
+`SERVER__HOST` and `SERVER__PORT` are aliases for `SERVER.HOST` and
+`SERVER.PORT`. `CLUSTER.SNAPSHOT_EVERY` (default 10000, must be positive) is
 how many log entries a node applies between snapshots. Every other variable is
 ignored by the server. Separately, `rs3 acp` reads `ACP_UNAVAILABLE_TIMEOUT`,
 the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
@@ -130,7 +135,10 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
 - **Sources:** the process environment, and a dotenv file (`.env`) in the
   working directory or the nearest parent directory that has one. The
   environment wins over the file. A missing file is ignored.
-- **Defaults:** both `SERVER` settings are required; the other settings have defaults.
+- **Defaults:** the server host defaults to `127.0.0.1` and the port to `5000`
+  when neither the environment nor the dotenv file sets them; an explicit
+  value in either source wins (the environment over the dotenv file). The
+  other settings have defaults too.
 - **Storage:** `STORAGE.PATH` is the database file. It is created when missing,
   but its directory must exist. A write is answered only after it is flushed to
   disk, and the data is loaded again at the next start. Without this setting,
@@ -172,15 +180,13 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
   (`bom_prefixed_dotenv_is_error`), not from a live run.
 
 Every startup failure is a single `error:` line on stderr followed by exit 1.
-These are the lines the release binary prints (with port 5000 standing in for
-the port used):
+With no server settings (or only ignored names such as `SERVER_HOST`), rs3
+starts on the default `127.0.0.1:5000`; `SERVER__HOST` and `SERVER__PORT` are
+accepted aliases. These are the error lines the release binary prints (with
+port 5000 standing in for the port used):
 
 | Input | stderr line (exit 1) |
 |-------|----------------------|
-| nothing set | `error: invalid configuration: missing configuration field "server"` |
-| only `SERVER_HOST` / `SERVER_PORT` (underscores) | `error: invalid configuration: missing configuration field "server"` |
-| only `SERVER.HOST` | `error: invalid configuration: missing configuration field "server.port"` |
-| only `SERVER.PORT` | `error: invalid configuration: missing configuration field "server.host"` |
 | `SERVER.PORT=abc` | ``error: invalid configuration: invalid type: string "abc", expected an integer for key `server.port` in the environment`` |
 | `SERVER.PORT=70000` | ``error: invalid configuration: invalid type: 64-bit unsigned integer `70000`, expected an unsigned 16 bit integer for key `server.port` `` |
 | `SERVER.PORT=` (empty) | ``error: invalid configuration: invalid type: string "", expected an integer for key `server.port` in the environment`` |
@@ -197,6 +203,21 @@ is printed only after the port is bound, so it means the server is up.
 SIGTERM shuts the server down gracefully with exit 0.
 
 The JavaScript limits are not configuration; see [Limits](#limits).
+
+## Request logs
+
+Every HTTP request writes one compact JSON line to stderr, for example:
+
+```json
+{"ts_ms":1767270000000,"level":"info","event":"http_request","method":"GET","path":"/v2/list","status":200,"duration_ms":1}
+```
+
+`ts_ms` is Unix epoch milliseconds, `status` is the HTTP status code and
+`duration_ms` is the handling time. `path` is the request path without the
+query string; request bodies, headers, query strings and client addresses are
+never logged. Logs apply to every route (legacy, `/v2`, goals, sessions, git
+and Raft) and never write to stdout, so the ACP protocol stream stays clean.
+Existing `error:` lines on stderr remain.
 
 ## HTTP API
 
@@ -251,6 +272,26 @@ Two request rules are unchanged since 2021: any Content-Type is accepted, and
 a body over 262144 bytes (256 KiB) gets 413 with the plain-text body
 `Payload reached size limit` (exactly 262144 bytes is accepted). The body must
 be UTF-8; a charset parameter is ignored.
+
+### Versioned `/v2` API
+
+The `/v2` store routes answer ordinary JSON objects and arrays instead of the
+legacy double-encoded string envelopes. Validation, the 256 KiB body limit,
+error codes and statuses, cluster proposals and the read barrier are the same
+as on the legacy routes. Legacy routes keep their exact responses.
+
+| Method and path | Request body | Status | Response body |
+|-----------------|--------------|--------|---------------|
+| `GET /v2/` | — | 200 | `{"message":"Welcome to rs3"}` |
+| `GET /v2/ip` | — | 200 | `{"ip":"127.0.0.1"}` |
+| `POST /v2/insert` | `{"a":"1","b":"2"}` | 200 | `{"a":"1","b":"2"}` (the inserted object in body order) |
+| `GET /v2/list` | — | 200 | `[{"key":"a","value":"1"},{"key":"b","value":"2"}]` (sorted by key) |
+| `GET /v2/key/a` | — | 200 | `{"key":"a","value":"1"}` |
+| `DELETE /v2/key/a` | — | 200 | `{"key":"a","value":"1"}` (the removed value) |
+| `PATCH /v2/key/m` | — | 200 | `{"key":"m","result":"120"}` (`result` is `String(value)`) |
+
+Errors have the same `{"error","message"}` bodies and statuses as the legacy
+routes, for example `404 {"error":"not_found","message":"key not found: a"}`.
 
 ### Errors
 
@@ -540,18 +581,43 @@ The three commands print:
 ### Results
 
 A successful PATCH answers 200 with the JSON string of `String(result)`,
-where `result` is the value of the script's last expression statement:
+where `result` is the resolved value of the script's last expression statement
+(on `/v2` the body is `{"key":"<key>","result":"<String(result)>"}`):
 
 | Script | Response body |
 |--------|---------------|
 | `6*20` | `"120"` |
 | `let a=1;` | `"undefined"` |
 | `({a:1})` | `"[object Object]"` |
-| `Promise.resolve(1)` | `"[object Promise]"` |
+| `Promise.resolve(1)` | `"1"` |
+| `(async () => 6*20)()` | `"120"` |
 | `0.1+0.2` | `"0.30000000000000004"` |
 
-A Promise is not awaited, so it answers `"[object Promise]"`. Return a plain
-value, or `JSON.stringify(..)` an object yourself.
+A returned Promise (including an `async` function's result) is awaited through
+the microtask queue. A fulfilled value is stringified like a plain value; a
+rejection answers 422 `js_error` with the `Uncaught ...` message of the
+reason; a promise still pending after the microtask queue drains answers 422
+`js_error` with the message `Uncaught Error: promise did not settle` and never
+hangs. Timeout, heap, depth, cancellation and host-fault rules still apply, and
+`.then` callbacks may call ops (script goals replay those ops like any other).
+
+### The `rs3` JavaScript facade
+
+Every runtime also gets a global frozen `rs3` object wrapping the five store
+ops:
+
+| Call | Returns |
+|------|---------|
+| `rs3.get(key)` | the value, like `op_rs3_get` |
+| `rs3.delete(key)` | the old value, like `op_rs3_delete` |
+| `rs3.patch(key)` | the nested script's result, like `op_rs3_patch` |
+| `rs3.list()` | the parsed array from `op_rs3_list` |
+| `rs3.insert(obj)` | serializes a plain object of string values (or takes JSON text) and returns the parsed echo object |
+
+The methods keep the ops' errors, depth stops, logging/replay, cluster commits
+and quiet-stop behaviour; after a timeout, heap stop or cancellation `list`
+and `insert` return the empty string the ops return. The
+`Deno.core.ops.op_rs3_*` names stay available unchanged.
 
 ### Output
 
@@ -640,6 +706,9 @@ Compared with the 2021 version (git tag `msc`):
 - **PATCH errors have status codes:** 422 `js_error`, 422 `js_depth_limit`,
   422 `js_heap_limit`, 504 `js_timeout`, 503 `js_busy` or 500 `internal`
   (2021 panicked on a script error).
+- **`/v2` store routes answer plain JSON containers** (`/v2/list` returns an
+  array, not a JSON string containing JSON text), and PATCH resolves returned
+  Promises (see HTTP API and JavaScript ops).
 - **The depth limit, timeout, heap limit, disconnect cancellation and
   fail-fast queue are new** (see Limits).
 - **Configuration is strict.** A malformed or BOM-prefixed dotenv file stops
@@ -666,7 +735,8 @@ This produces `target/release/rs3`. The binary dynamically links only libc,
 libm and libgcc_s; V8 is linked in statically. Build on the server, or on a
 machine with the same or an older glibc. The release binary built on aarch64
 (glibc 2.39) requires `GLIBC_2.34` at most; the x86_64 floor has not been
-measured.
+measured. The release profile in `Cargo.toml` uses thin LTO and strips
+symbols.
 
 ### Install
 

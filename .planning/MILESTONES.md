@@ -1,5 +1,38 @@
 # Milestones
 
+## v0.5 M009 API v2 and operations (Shipped: 2027-01-01)
+
+**Delivered:** rs3 has a `/v2` store API with plain JSON responses, PATCH awaits returned
+Promises and `async` results, every runtime has an `rs3` JavaScript facade, every HTTP request
+writes one structured JSON log line to stderr, host/port have safe loopback defaults with
+`SERVER__HOST`/`SERVER__PORT` aliases, and the release profile uses thin LTO and strips symbols.
+
+**Phases completed:** 4 phases (16–19), 8 requirements.
+
+**Key accomplishments:**
+- **Versioned API and Promises:** `/v2/` routes return ordinary JSON objects and arrays while
+  legacy v0 bodies stay unchanged; validation, error codes, cluster proposals and the read
+  barrier are reused. PATCH resolves Promise/`async` values, turns rejections into 422
+  `js_error`, fails never-settling promises promptly, and keeps timeout/heap/depth/cancel
+  precedence.
+- **Facade and configuration:** every top-level, nested, logged and unlogged runtime gets a
+  frozen global `rs3` object (`get`, `delete`, `patch`, `list`, `insert`) over the five store
+  ops, while `Deno.core.ops.op_rs3_*` stays available. `SERVER__HOST`/`SERVER__PORT` work as
+  environment aliases and missing host/port default to `127.0.0.1:5000`.
+- **Logging and release:** each HTTP request writes one JSON line on stderr (`ts_ms`, `level`,
+  `event`, `method`, `path`, `status`, `duration_ms`) without bodies, headers or query strings;
+  the release profile uses thin LTO and strips symbols.
+- **Docs and regression:** `Readme.md` and `docs/js-ops.md` document the new API, facade,
+  Promise results, configuration, logs and release profile; existing ops, limits, script
+  goals/replay, cluster, sessions and ACP tests stay green.
+
+**Requirements:** 8/8 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, changed-Rust mutation
+testing, CI required checks). No human UAT pending.
+
+---
+
 ## v0.4 M008 JS runtime hardening (Shipped: 2027-01-01)
 
 **Delivered:** A misbehaving script or a burst of PATCH requests no longer aborts or pins the JS

@@ -22,13 +22,13 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.5 M009 API v2 and operations: in progress.** The v0.2 toolchain modernization shipped on
+**v0.5 M009 API v2 and operations: shipped 2027-01-01.** The v0.2 toolchain modernization shipped on
 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, and v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01. Since v0.2, milestones M002–M008 completed build-order steps 2–8
 of `docs/distributed-design.md` and hardened the JS runtime. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.5 M009 API v2 and operations
+## Current Milestone: v0.5 M009 API v2 and operations (shipped 2027-01-01)
 
 **Goal:** rs3 gets a clean `/v2` store API with plain JSON responses, Promise/async PATCH results and
 an `rs3` JavaScript facade, plus structured JSON request logs, safe host/port defaults with
@@ -99,14 +99,14 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **APIV-01**: A `/v2` store API returns plain JSON objects and arrays; legacy routes stay unchanged
-- [ ] **APIV-02**: PATCH resolves Promise and async script results, rejects and never-settling promises fail as `js_error`, and existing limits still hold
-- [ ] **APIV-03**: Every script runtime provides an `rs3` facade over the five store ops while `Deno.core.ops.*` stays available
-- [ ] **OPS-01**: Every HTTP request writes one structured JSON log line to stderr
-- [ ] **OPS-02**: `SERVER__HOST` and `SERVER__PORT` work as environment aliases and host/port default to `127.0.0.1:5000`
-- [ ] **OPS-04**: The release profile uses thin LTO and strips symbols without changing behaviour
-- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document `/v2`, the facade, Promise results, aliases, logs and the release profile
-- [ ] **REG-01**: Legacy routes, ops, limits, goals, cluster, sessions and ACP keep working
+- [x] **APIV-01**: A `/v2` store API returns plain JSON objects and arrays; legacy routes stay unchanged
+- [x] **APIV-02**: PATCH resolves Promise and async script results, rejects and never-settling promises fail as `js_error`, and existing limits still hold
+- [x] **APIV-03**: Every script runtime provides an `rs3` facade over the five store ops while `Deno.core.ops.*` stays available
+- [x] **OPS-01**: Every HTTP request writes one structured JSON log line to stderr
+- [x] **OPS-02**: `SERVER__HOST` and `SERVER__PORT` work as environment aliases and host/port default to `127.0.0.1:5000`
+- [x] **OPS-04**: The release profile uses thin LTO and strips symbols without changing behaviour
+- [x] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document `/v2`, the facade, Promise results, aliases, logs and the release profile
+- [x] **REG-01**: Legacy routes, ops, limits, goals, cluster, sessions and ACP keep working
 
 ### Out of Scope
 
@@ -200,4 +200,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after starting milestone v0.5 M009 API v2 and operations*
+*Last updated: 2027-01-01 after completing milestone v0.5 M009 API v2 and operations*

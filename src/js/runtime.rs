@@ -105,6 +105,8 @@ fn run_fresh(
             message: e.exception_message.clone(),
         }
     };
+    rt.execute_script("ext:rs3/facade.js", FACADE_PRELUDE)
+        .map_err(script_error)?;
     if logged {
         // Its own script, so a "use strict" directive in the source still applies.
         rt.execute_script("ext:rs3/native.js", NATIVE_PRELUDE)
@@ -114,19 +116,24 @@ fn run_fresh(
         .execute_script(name.to_owned(), source)
         .map_err(script_error)?;
     // Read the value in the runtime's own main context; never build a new one.
-    deno_core::scope!(scope, &mut rt);
-    let local = v8::Local::new(scope, global);
-    stringify(scope, local).map_err(|e| {
-        if !watch.job.stopped() {
-            watch.log_error(format_args!(
-                "js error in {name:?} while converting the result to a string: {:?}",
-                e.to_string()
-            ));
+    let outcome = {
+        deno_core::scope!(scope, &mut rt);
+        let local = v8::Local::new(scope, global);
+        resolve_completion(scope, local)
+    };
+    match outcome {
+        Ok(text) => Ok(text),
+        Err(CompletionError::Js(e)) => Err(script_error(e)),
+        Err(CompletionError::Unsettled) => {
+            let message = "Uncaught Error: promise did not settle";
+            if !watch.job.stopped() {
+                watch.log_error(format_args!("js error in {name:?}: {message:?}"));
+            }
+            Err(ExecError::Script {
+                message: message.to_owned(),
+            })
         }
-        ExecError::Script {
-            message: e.exception_message.clone(),
-        }
-    })
+    }
 }
 
 /// Run before a logged script: the clock and `Math.random` read the logged ops,
@@ -147,6 +154,22 @@ const NATIVE_PRELUDE: &str = r#"(() => {
     Date_.parse = Native.parse;
     globalThis.Date = Date_;
     Math.random = () => Number(BigInt(ops.op_rs3_random()) >> 11n) / 2 ** 53;
+})()"#;
+
+/// Installed in every runtime: the `rs3` facade over the five store ops.
+const FACADE_PRELUDE: &str = r#"(() => {
+    const ops = Deno.core.ops;
+    const parsed = (text) => (text === "" ? "" : JSON.parse(text));
+    const facade = {
+        list: () => parsed(ops.op_rs3_list()),
+        get: (key) => ops.op_rs3_get(key),
+        insert: (value) =>
+            parsed(ops.op_rs3_insert(typeof value === "string" ? value : JSON.stringify(value))),
+        delete: (key) => ops.op_rs3_delete(key),
+        patch: (key) => ops.op_rs3_patch(key),
+    };
+    Object.freeze(facade);
+    globalThis.rs3 = facade;
 })()"#;
 
 /// The message a script sees when the runtime for its `op_rs3_patch` call
@@ -197,6 +220,49 @@ fn creation_error(watch: &ExecCtx, depth: u32, name: &str, e: &CoreError) -> Exe
     }
 }
 
+enum CompletionError {
+    /// A thrown exception, rejection or failing `ToString`.
+    Js(Box<JsError>),
+    /// A promise that stayed pending after the microtask queue drained.
+    Unsettled,
+}
+
+/// Resolve a script's completion value: a Promise is awaited through the
+/// microtask queue, and its fulfilled value is stringified like a plain value.
+fn resolve_completion<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Result<String, CompletionError> {
+    if !value.is_promise() {
+        return stringify(scope, value).map_err(CompletionError::Js);
+    }
+    let promise = match v8::Local::<v8::Promise>::try_from(value) {
+        Ok(promise) => promise,
+        Err(_) => return stringify(scope, value).map_err(CompletionError::Js),
+    };
+    loop {
+        match promise.state() {
+            v8::PromiseState::Fulfilled => {
+                let result = promise.result(scope);
+                return stringify(scope, result).map_err(CompletionError::Js);
+            }
+            v8::PromiseState::Rejected => {
+                promise.mark_as_handled();
+                let reason = promise.result(scope);
+                return Err(CompletionError::Js(
+                    deno_core::error::JsError::from_v8_exception(scope, reason),
+                ));
+            }
+            v8::PromiseState::Pending => {
+                scope.perform_microtask_checkpoint();
+                if promise.state() == v8::PromiseState::Pending {
+                    return Err(CompletionError::Unsettled);
+                }
+            }
+        }
+    }
+}
+
 /// `String(value)` with JS semantics. A symbol becomes `Symbol(description)`,
 /// as `String(..)` does. Any other value goes through `ToString`, which can run
 /// user code (`toString`, `valueOf`, `Symbol.toPrimitive`, Proxy traps); an
@@ -240,7 +306,7 @@ mod tests {
             ("6*20", "120"),
             ("let a=1;", "undefined"),
             ("({a:1})", "[object Object]"),
-            ("Promise.resolve(1)", "[object Promise]"),
+            ("Promise.resolve(1)", "1"),
             ("null", "null"),
             ("'hi'", "hi"),
             ("''", ""),
@@ -253,6 +319,85 @@ mod tests {
                 "source {src:?}"
             );
         }
+    }
+
+    #[test]
+    fn promises_and_async_functions_resolve_to_their_value() {
+        let cases = [
+            ("Promise.resolve(6*20)", "120"),
+            ("(async () => 6*20)()", "120"),
+            ("Promise.resolve(1).then((x) => x + 41)", "42"),
+            (
+                "(async () => { const a = await Promise.resolve(2); return a * 21 })()",
+                "42",
+            ),
+            ("Promise.resolve('ok').then(() => 'done')", "done"),
+        ];
+        for (src, want) in cases {
+            assert_eq!(
+                run_js(&Store::new(), src),
+                Ok(want.to_owned()),
+                "source {src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_promise_callback_can_write_to_the_store() {
+        let store = Store::new();
+        let source = r#"Promise.resolve().then(() => {
+            Deno.core.ops.op_rs3_insert('{"fromPromise":"yes"}');
+            return "done";
+        })"#;
+        assert_eq!(
+            block_on(test_executor().execute(store.clone(), "p".into(), source.into())),
+            Ok("done".to_owned())
+        );
+        assert_eq!(store.get("fromPromise"), Ok("yes".to_owned()));
+    }
+
+    #[test]
+    fn rejected_and_unsettled_promises_are_script_errors() {
+        assert_eq!(
+            run_js(&Store::new(), "Promise.reject(new Error('boom'))"),
+            script_err("Uncaught Error: boom")
+        );
+        assert_eq!(
+            run_js(&Store::new(), "Promise.reject('plain')"),
+            script_err("Uncaught plain")
+        );
+        assert_eq!(
+            run_js(&Store::new(), "new Promise(() => {})"),
+            script_err("Uncaught Error: promise did not settle")
+        );
+    }
+
+    #[test]
+    fn rs3_facade_wraps_the_store_ops() {
+        let store = Store::new();
+        store.insert("k".into(), "v".into());
+        let run = |src: &str| {
+            block_on(test_executor().execute(store.clone(), "f".into(), src.to_owned()))
+        };
+        assert_eq!(run("rs3.get('k')"), Ok("v".to_owned()));
+        assert_eq!(run("rs3.list().length"), Ok("1".to_owned()));
+        assert_eq!(
+            run("JSON.stringify(rs3.list())"),
+            Ok(r#"[{"k":"v"}]"#.to_owned())
+        );
+        assert_eq!(
+            run("JSON.stringify(rs3.insert({a: '1'}))"),
+            Ok(r#"{"a":"1"}"#.to_owned())
+        );
+        assert_eq!(
+            run("JSON.stringify(rs3.insert('{\"b\":\"2\"}'))"),
+            Ok(r#"{"b":"2"}"#.to_owned())
+        );
+        assert_eq!(run("rs3.delete('a')"), Ok("1".to_owned()));
+        assert_eq!(run("Deno.core.ops.op_rs3_get('b')"), Ok("2".to_owned()));
+        store.insert("nested".into(), "rs3.get('k')".into());
+        assert_eq!(run("rs3.patch('nested')"), Ok("v".to_owned()));
+        assert_eq!(store.get("b"), Ok("2".to_owned()));
     }
 
     #[test]

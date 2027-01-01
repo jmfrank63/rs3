@@ -239,4 +239,33 @@ mod tests {
         let (status, body) = server.request_status("GET", "/key/finished", "");
         assert_eq!(status, 404, "finished was written after disconnect: {body}");
     }
+
+    #[test]
+    fn a_script_goal_can_use_the_rs3_facade_and_promises() {
+        let dir = TempDir::new("scripts-facade");
+        let db = dir.0.join("rs3.db");
+        let server = Server::start(&dir.0, Some(&db), &[]);
+        let script = "Promise.resolve().then(() => { \
+                      rs3.insert({ fromFacade: 'yes', count: '1' }); \
+                      const n = Number(rs3.get('count')); \
+                      rs3.insert({ count: String(n + 1) }); \
+                      return rs3.get('count'); })";
+        let seed = json!({"job": script}).to_string();
+        server.request("POST", "/insert", &seed);
+        let created: Value = serde_json::from_str(&server.request(
+            "POST",
+            "/goals",
+            r#"{"priority":0,"script":"job"}"#,
+        ))
+        .unwrap();
+        let id = created["id"].as_u64().unwrap();
+        let done = poll("the facade script goal", 30, || {
+            let g = goal(&server, id);
+            assert_ne!(g["status"], "failed", "{g}");
+            (g["status"] == "done").then_some(g)
+        });
+        assert_eq!(done["output"], "2");
+        assert_eq!(value(&server, "count"), "2");
+        assert_eq!(value(&server, "fromFacade"), "yes");
+    }
 }

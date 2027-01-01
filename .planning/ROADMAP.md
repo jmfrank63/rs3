@@ -5,7 +5,7 @@
 - ✅ **v0.2 rs3 toolchain modernization**: Phases 1-6 (shipped 2026-10-21, override closeout with human UAT pending for phases 2 and 6). Archive: [milestones/v0.2-ROADMAP.md](milestones/v0.2-ROADMAP.md)
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
-- 🔄 **v0.5 M009 API v2 and operations**: Phases 16-19 (in progress)
+- ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
 
 ## Phases
 
@@ -153,16 +153,16 @@ unchanged.
   3. Existing JS ops/limits, script goals and replay, cluster and ACP tests pass, and `scripts/quality.sh quick` passes.
 **Plans**: TBD
 
-### 🔄 v0.5 M009 API v2 and operations (In progress)
+### ✅ v0.5 M009 API v2 and operations (Shipped: 2027-01-01)
 
 **Milestone Goal:** rs3 gets a clean `/v2` store API with plain JSON responses, Promise/async PATCH
 results and an `rs3` JavaScript facade, plus structured JSON request logs, safe host/port defaults
 with `SERVER__HOST`/`SERVER__PORT` aliases and a tuned release profile.
 
-- [ ] Phase 16: Versioned `/v2` API and Promise/async PATCH results
-- [ ] Phase 17: `rs3` JS facade and config aliases/defaults
-- [ ] Phase 18: Structured request logging and release profile tuning
-- [ ] Phase 19: Documentation and regression checks
+- [x] Phase 16: Versioned `/v2` API and Promise/async PATCH results — completed 2027-01-01
+- [x] Phase 17: `rs3` JS facade and config aliases/defaults — completed 2027-01-01
+- [x] Phase 18: Structured request logging and release profile tuning — completed 2027-01-01
+- [x] Phase 19: Documentation and regression checks — completed 2027-01-01
 
 #### Phase 16: Versioned `/v2` API and Promise/async PATCH results
 
@@ -230,7 +230,7 @@ behaviour remains unchanged.
 | 13. Client-disconnect cancellation of PATCH jobs | v0.4 | 0/0 | Complete | 2027-01-01 |
 | 14. Fail-fast bounded queue and `js_busy` | v0.4 | 0/0 | Complete | 2027-01-01 |
 | 15. Docs, release smoke and regression checks | v0.4 | 0/0 | Complete | 2027-01-01 |
-| 16. Versioned `/v2` API and Promise/async PATCH results | v0.5 | 0/0 | Pending | - |
-| 17. `rs3` JS facade and config aliases/defaults | v0.5 | 0/0 | Pending | - |
-| 18. Structured request logging and release profile tuning | v0.5 | 0/0 | Pending | - |
-| 19. Documentation and regression checks | v0.5 | 0/0 | Pending | - |
+| 16. Versioned `/v2` API and Promise/async PATCH results | v0.5 | 0/0 | Complete | 2027-01-01 |
+| 17. `rs3` JS facade and config aliases/defaults | v0.5 | 0/0 | Complete | 2027-01-01 |
+| 18. Structured request logging and release profile tuning | v0.5 | 0/0 | Complete | 2027-01-01 |
+| 19. Documentation and regression checks | v0.5 | 0/0 | Complete | 2027-01-01 |

@@ -18,6 +18,25 @@ cancellation, every op returns an empty string and touches nothing. An object
 or symbol argument still throws its `TypeError`, because arguments are
 converted before the stop is checked. See Errors and Sandbox and known limits.
 
+## The rs3 facade
+
+Every runtime (top-level and nested, logged and unlogged) also has a frozen
+global `rs3` object over the five store ops:
+
+| Call | Returns |
+|------|---------|
+| `rs3.get(key)` | the value, exactly like `op_rs3_get(key)` |
+| `rs3.delete(key)` | the old value, exactly like `op_rs3_delete(key)` |
+| `rs3.patch(key)` | the nested script's result, exactly like `op_rs3_patch(key)` |
+| `rs3.list()` | the array parsed from `op_rs3_list()` |
+| `rs3.insert(obj)` | takes a plain object of string values (or JSON text), calls `op_rs3_insert(JSON.stringify(obj))` and returns the parsed echo object |
+
+The facade calls the same ops, so errors, depth stops, timeouts, heap limits,
+cancellation, cluster commits and script-goal log replay behave identically.
+After a quiet stop (timeout, heap stop or cancellation) `rs3.list()` and
+`rs3.insert(..)` return the empty string the ops return and write nothing.
+The `Deno.core.ops.op_rs3_*` names stay available beside the facade.
+
 ## Migrating from the legacy API
 
 rs3 used to run on a 2021 pre-release of deno_core, where scripts first called
@@ -128,7 +147,9 @@ table is the migration path.
 
 ## PATCH results
 
-`PATCH /key/{key}` answers as follows.
+`PATCH /key/{key}` answers the bodies below; `PATCH /v2/key/{key}` answers
+`{"key":"<key>","result":"<String(completion value)>"}` on success and the
+same error bodies on failure.
 
 - **Success: 200.** The body is the JSON string of `String(completion value)`,
   where the completion value is the value of the script's last expression
@@ -139,7 +160,8 @@ table is the migration path.
   | `6*20` | `"120"` |
   | `let a=1;` | `"undefined"` |
   | `({a:1})` | `"[object Object]"` |
-  | `Promise.resolve(1)` | `"[object Promise]"` |
+  | `Promise.resolve(1)` | `"1"` |
+  | `(async () => 6*20)()` | `"120"` |
   | `null` | `"null"` |
   | `Symbol('x')` | `"Symbol(x)"` |
   | an empty script | `"undefined"` |
@@ -149,9 +171,14 @@ table is the migration path.
   throws, or the value cannot be converted at all (for example
   `Object.create(null)`), the script fails with a 422 as described below.
 
-  Promises are not awaited and their `.then` callbacks never run. Return a
-  plain value, or `JSON.stringify(..)` an object yourself. Awaiting promises is
-  planned for v2 (APIV-02).
+  A returned Promise (including an `async` function's result) is awaited
+  through the microtask queue. A fulfilled value is stringified like a plain
+  value. A rejection answers 422 `js_error` with the `Uncaught ...` message of
+  the reason, and a promise still pending after the microtask queue drains
+  answers 422 `js_error` with `Uncaught Error: promise did not settle` instead
+  of hanging. Microtasks run under the same timeout, heap, depth,
+  cancellation and host-fault rules, and their ops are logged and replayed for
+  script goals.
 - **Script error: 422.** A thrown exception, a syntax error, an uncaught op
   error or an exception while converting the completion value to a string
   gives `{"error":"js_error","message":"Uncaught Error: boom"}`. The

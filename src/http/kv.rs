@@ -59,7 +59,7 @@ pub async fn delete_key(
 }
 
 /// Carry out a write: through Raft when clustered, else straight on the store.
-async fn apply(state: &AppState, cmd: Command) -> Result<Response, ApiError> {
+pub(super) async fn apply(state: &AppState, cmd: Command) -> Result<Response, ApiError> {
     let Some(node) = &state.cluster else {
         let store = state.store.clone();
         let done = web::block(move || store.apply(&cmd)).await;
