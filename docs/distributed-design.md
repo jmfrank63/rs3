@@ -80,6 +80,7 @@ at least 3 nodes at once.
 5. T3 Code provider adapter. **Done:** `src/acp.rs`, `src/sessions.rs`, `tests/acp.rs`, the `acp_` tests in `tests/cluster.rs`, and the ACP section of `scripts/ci-smoke.sh`. T3 Code is the control surface: `rs3` owns agent state and failover.
 6. Real model. **Done:** `src/model.rs`, `src/goals.rs`, `src/lease.rs` (Decline), `src/acp.rs`, `tests/model.rs`, `tests/restore.rs`, `tests/cluster.rs` (module `real_model`), `tests/acp_model.rs` and the real-model section of `scripts/ci-smoke.sh`.
 7. Coding loop as a durable goal. **Done:** `src/code.rs`, `src/checker.rs`, `src/sandbox.rs`, `src/goals.rs` (step_code), `tests/code.rs`, `tests/code_model.rs`, `tests/acp_code.rs`, the coding tests in `tests/cluster.rs` and the coding section of `scripts/ci-smoke.sh`.
+8. Git-backed coding goals. **Done:** `src/git.rs`, `src/http/git.rs`, `Command::CommitRepo` in `src/store/command.rs`, the commit records in `src/journal.rs`, `tests/git.rs`, the git tests in `tests/cluster.rs` and the git section of `scripts/ci-smoke.sh`.
 
 JavaScript engine replacement (V8, Boa, Wasmtime) is a separate later decision. Keep it behind a small interface.
 

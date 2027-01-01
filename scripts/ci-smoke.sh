@@ -37,6 +37,8 @@
 #   coding goal (replayed type-error then fix reply): on one node it ends success; on a fresh
 #     3-node cluster the leader is killed after the first iteration commits, and the GET body
 #     after failover equals the single-node body byte for byte (success, 2 iterations).
+#     A passing goal's git repository is cloned with the real git CLI on one node and through
+#     two cluster nodes; the file and commit id match.
 # The release binary uses the default JS limits: nesting depth 4 and a 5000 ms timeout. Both are
 # set in code; there is no environment knob, so the timeout check waits about 5 s. The release
 # binary and the debug test builds run the same unprotected V8 platform, so no build depends on
@@ -534,12 +536,14 @@ CPIDS=()
 # ---- coding goal on a fresh 3-node cluster, leader killed mid-loop, equals a single-node run ----
 # Replay replies: a type error first, then a correct add with a passing test (as tests/code.rs).
 CODEREPLIES="$DIR/code-replies.json"
-python3 -I - "$CODEREPLIES" <<'PY'
+GOODFILE="$DIR/code-good.ts"
+python3 -I - "$CODEREPLIES" "$GOODFILE" <<'PY'
 import json, sys
 def reply(src): return json.dumps({"explanation": "x", "files": {"a.ts": src}})
 bad = 'const n: number = "s";\ntest("t", () => { expect(1).toEqual(1); });'
 good = 'function add(a: number, b: number): number { return a + b; }\ntest("adds", () => { expect(add(1, 2)).toEqual(3); });'
 open(sys.argv[1], "w").write(json.dumps([reply(bad), reply(good)]))
+open(sys.argv[2], "w").write(good)
 PY
 CODEGOAL='{"kind":"code","task":"write add","spec":"add two numbers","max_iterations":3}'
 # Slow replay so the kill lands inside the loop.
@@ -558,8 +562,15 @@ while :; do
   sleep 0.2
 done
 [[ "$(jf "$CREF" outcome)" == success ]] || fail "coding reference outcome: ${CREF}"
+REFREPO=$(jf "$CREF" repository)
+REFCOMMIT=$(jf "$CREF" commit)
+git clone -q "http://127.0.0.1:${PORT}${REFREPO}" "$DIR/code-ref-clone" || fail "coding reference git clone failed"
+cmp -s "$DIR/code-ref-clone/a.ts" "$GOODFILE" || fail "coding reference clone file differs"
+[[ "$(git -C "$DIR/code-ref-clone" rev-parse HEAD)" == "$REFCOMMIT" ]] || fail "coding reference clone commit differs: $(git -C "$DIR/code-ref-clone" rev-parse HEAD) vs ${REFCOMMIT}"
+[[ "$(git -C "$DIR/code-ref-clone" rev-list --count HEAD)" == 1 ]] || fail "coding reference clone has more than one commit"
+[[ -z "$(git -C "$DIR/code-ref-clone" status --porcelain)" ]] || fail "coding reference clone is dirty"
 stop_server
-echo "ci-smoke: ok   coding goal on one node: success after a type error and a fix"
+echo "ci-smoke: ok   coding goal on one node: success after a type error and a fix; git clone checked out a.ts at ${REFCOMMIT}"
 
 CDIR="$DIR/code"
 mkdir -p "$CDIR"
@@ -595,6 +606,18 @@ CCSAME=$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); d.pop("node"
 [[ "$(jf "$CCDONE" outcome)" == success ]] || fail "coding cluster outcome: ${CCDONE}"
 [[ "$(python3 -I -c 'import json,sys; print(len(json.loads(sys.argv[1])["iterations"]))' "$CCDONE")" == 2 ]] || fail "coding goal should have 2 iterations: ${CCDONE}"
 echo "ci-smoke: ok   coding goal on 3 nodes: its node ${COWNER} killed mid-loop (leader was node $((LEADER + 1)), now node $((NEWLEADER + 1))), finished on node $(jf "$CCDONE" node), 2 iterations, success, GET body equals the single-node run"
+CCREPO=$(jf "$CCDONE" repository)
+CCCOMMIT=$(jf "$CCDONE" commit)
+NODE_A=$LIVE
+NODE_B=$(( (VICTIM + 2) % 3 ))
+git clone -q "http://127.0.0.1:${CPORTS[$NODE_A]}${CCREPO}" "$DIR/code-cluster-a" || fail "coding cluster git clone through node $((NODE_A + 1)) failed"
+git clone -q "http://127.0.0.1:${CPORTS[$NODE_B]}${CCREPO}" "$DIR/code-cluster-b" || fail "coding cluster git clone through node $((NODE_B + 1)) failed"
+cmp -s "$DIR/code-cluster-a/a.ts" "$GOODFILE" || fail "coding cluster clone file differs"
+cmp -s "$DIR/code-cluster-a/a.ts" "$DIR/code-cluster-b/a.ts" || fail "coding cluster clones through two nodes differ"
+for c in "$DIR/code-cluster-a" "$DIR/code-cluster-b"; do
+  [[ "$(git -C "$c" rev-parse HEAD)" == "$CCCOMMIT" ]] || fail "coding cluster clone commit differs: $(git -C "$c" rev-parse HEAD) vs ${CCCOMMIT}"
+done
+echo "ci-smoke: ok   coding goal clone through nodes $((NODE_A + 1)) and $((NODE_B + 1)) matches: a.ts at ${CCCOMMIT}"
 for i in "${!CPIDS[@]}"; do
   [[ -z "${CPIDS[$i]}" ]] || { kill -9 "${CPIDS[$i]}" 2>/dev/null || true; wait "${CPIDS[$i]}" 2>/dev/null || true; }
 done
