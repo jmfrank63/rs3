@@ -23,6 +23,9 @@
 #                              'error: js timeout in "loop" after 5000 ms' and no backstop line
 #                              ('JS worker did not reply')
 #   PATCH /key/m            -> 200 "120" after the timeout, and the server process is still alive
+#   POST /insert grow       -> 200 (grow inserts marker then allocates in V8)
+#   PATCH /key/grow         -> 422 {"error":"js_heap_limit","message":"script exceeded the 67108864
+#                              byte heap limit"}, the marker survives and the server process is alive
 # Then, on a stored database (generation seeds 11 and 22 with budget 2000, a 40-pass script goal
 # `job` that appends to `trail` and bumps `count`; CI_SMOKE_SPIN tunes its JIT-proof spin):
 #   reference run           -> both generation outputs, which differ
@@ -39,8 +42,9 @@
 #     after failover equals the single-node body byte for byte (success, 2 iterations).
 #     A passing goal's git repository is cloned with the real git CLI on one node and through
 #     two cluster nodes; the file and commit id match.
-# The release binary uses the default JS limits: nesting depth 4 and a 5000 ms timeout. Both are
-# set in code; there is no environment knob, so the timeout check waits about 5 s. The release
+# The release binary uses the default JS limits: nesting depth 4, a 5000 ms timeout and a 64 MiB
+# heap limit. They are set in code; there is no environment knob, so the timeout check waits
+# about 5 s. The release
 # binary and the debug test builds run the same unprotected V8 platform, so no build depends on
 # memory protection keys (PKU). The backstop answers the
 # same 504 body at about 7000 ms (timeout + 2 s grace) when the watchdog fails to terminate the
@@ -231,6 +235,25 @@ req PATCH /key/m
 [[ "$CODE" == "200" && "$BODY" == '"120"' ]] || fail "PATCH /key/m after the timeout -> ${CODE} ${BODY}"
 kill -0 "$PID" 2>/dev/null || fail "server died after the timeout"
 echo "ci-smoke: ok   PATCH /key/m after the timeout -> 200 \"120\", server alive"
+
+# Heap limit (default 64 MiB): an allocating script stops with 422 js_heap_limit, writes
+# committed before the stop stay, and the server process survives and serves the next request.
+GROW='Deno.core.ops.op_rs3_insert("{\"marker\":\"1\"}"); let a=[]; while(true) a.push("x".repeat(1<<20))'
+req POST /insert "$(python3 -I -c 'import json,sys; print(json.dumps({"grow": sys.argv[1]}))' "$GROW")"
+[[ "$CODE" == "200" ]] || fail "POST /insert grow -> ${CODE} ${BODY}"
+echo "ci-smoke: ok   POST /insert grow -> 200"
+
+req PATCH /key/grow
+[[ "$CODE" == "422" && "$BODY" == '{"error":"js_heap_limit","message":"script exceeded the 67108864 byte heap limit"}' ]] \
+  || fail "PATCH /key/grow -> ${CODE} ${BODY}"
+kill -0 "$PID" 2>/dev/null || fail "server died after the heap limit"
+req GET /key/marker
+[[ "$CODE" == "200" && "$BODY" == '"1"' ]] || fail "GET /key/marker after heap limit -> ${CODE} ${BODY}"
+req GET /
+[[ "$CODE" == "200" && "$BODY" == '"Welcome to rs3"' ]] || fail "GET / after heap limit -> ${CODE} ${BODY}"
+req PATCH /key/m
+[[ "$CODE" == "200" && "$BODY" == '"120"' ]] || fail "PATCH /key/m after heap limit -> ${CODE} ${BODY}"
+echo "ci-smoke: ok   PATCH /key/grow -> 422 js_heap_limit, writes kept, server alive"
 
 # ---- Goals through kill -9 (release binary, protected V8 platform) ----
 SPIN="${CI_SMOKE_SPIN:-10000000}"

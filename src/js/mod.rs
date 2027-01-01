@@ -13,6 +13,12 @@ pub mod oplog;
 pub mod ops;
 pub mod runtime;
 
+/// Default per-runtime V8 heap limit: 64 MiB.
+pub(crate) const DEFAULT_HEAP_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Smallest per-runtime V8 heap limit accepted: 8 MiB.
+pub(crate) const MIN_HEAP_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Initialise the V8 platform once per process, on the main thread, before other threads spawn.
 pub fn init_platform() {
     JsRuntime::init_platform(None);
@@ -41,6 +47,16 @@ pub enum ExecError {
     /// the effective limit. HTTP maps this to 504 js_timeout.
     #[error("script exceeded the {limit_ms} ms execution limit")]
     Timeout { limit_ms: u64 },
+    /// A runtime of the job reached its V8 heap limit and was stopped. HTTP
+    /// maps this to 422 js_heap_limit.
+    #[error("script exceeded the {limit_bytes} byte heap limit")]
+    HeapLimit { limit_bytes: usize },
+    /// The job queue is full. HTTP maps this to 503 js_busy.
+    #[error("the JS job queue is full")]
+    Busy,
+    /// The job was cancelled because its caller went away.
+    #[error("JS job cancelled")]
+    Cancelled,
 }
 
 /// The record of a job's depth stop: the limit in force and the refused chain.
@@ -79,6 +95,10 @@ pub struct JobState {
     host_fault: AtomicBool,
     /// The first depth stop of the job; later stops never replace it.
     depth_stop: OnceLock<DepthStop>,
+    /// Set when a runtime of the job reached its V8 heap limit.
+    heap_stopped: AtomicBool,
+    /// Set when the job's caller went away and the job was cancelled.
+    cancelled: AtomicBool,
     /// Test hook: counts the error lines the JS layer wrote for this job.
     #[cfg(test)]
     error_logs: AtomicU32,
@@ -153,7 +173,45 @@ impl JobState {
     /// the store any more, and the stop is logged once (where it happened, or
     /// by the worker for a timeout).
     pub(crate) fn stopped(&self) -> bool {
-        self.timed_out() || self.host_fault() || self.depth_stop.get().is_some()
+        self.quietly_stopped() || self.host_fault() || self.depth_stop.get().is_some()
+    }
+
+    /// Whether the job was stopped without a script error: it timed out, hit
+    /// its V8 heap limit, or was cancelled. Ops then return an empty string
+    /// without touching the store.
+    pub(crate) fn quietly_stopped(&self) -> bool {
+        self.timed_out() || self.heap_stopped() || self.cancelled()
+    }
+
+    /// Whether a runtime of the job reached its V8 heap limit.
+    pub(crate) fn heap_stopped(&self) -> bool {
+        self.heap_stopped.load(Ordering::SeqCst)
+    }
+
+    /// Whether the job was cancelled by its caller.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Terminate every registered isolate of this job.
+    fn terminate_all(&self) {
+        for (_, handle) in self.handles().iter() {
+            handle.terminate_execution();
+        }
+    }
+
+    /// V8 near-heap-limit callback: record the heap stop and terminate every
+    /// registered isolate of the job.
+    pub(crate) fn stop_heap(&self) {
+        self.heap_stopped.store(true, Ordering::SeqCst);
+        self.terminate_all();
+    }
+
+    /// Caller went away: record the cancellation and terminate every
+    /// registered isolate of the job.
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.terminate_all();
     }
 
     /// The registered isolates. A poisoned lock is still usable: the list is
@@ -170,7 +228,7 @@ impl JobState {
     pub(crate) fn register(&self, handle: v8::IsolateHandle) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let mut list = self.handles();
-        if self.timed_out() {
+        if self.quietly_stopped() {
             handle.terminate_execution();
         }
         list.push((id, handle));
@@ -192,9 +250,7 @@ impl JobState {
             .compare_exchange(RUNNING, TIMED_OUT, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok();
         if won || self.timed_out() {
-            for (_, handle) in self.handles().iter() {
-                handle.terminate_execution();
-            }
+            self.terminate_all();
         }
     }
 
@@ -291,12 +347,16 @@ pub struct JsSettings {
     /// in code and never read from the environment (D-05). The executor
     /// clamps it to at least 1 ms.
     pub timeout_ms: u64,
+    /// V8 heap limit of every runtime, in bytes. Built in code and never read
+    /// from the environment. The executor clamps it to at least
+    /// `MIN_HEAP_LIMIT_BYTES` (8 MiB).
+    pub heap_limit_bytes: usize,
 }
 
 impl Default for JsSettings {
     /// One worker per available core (at least 1), 16 queued jobs per worker,
-    /// 16 MiB of stack per worker, a PATCH depth limit of 4 and a 5000 ms
-    /// execution timeout.
+    /// 16 MiB of stack per worker, a PATCH depth limit of 4, a 5000 ms
+    /// execution timeout and a 64 MiB heap limit per runtime.
     fn default() -> Self {
         let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Self {
@@ -305,6 +365,7 @@ impl Default for JsSettings {
             stack_bytes: 16 * 1024 * 1024,
             max_patch_depth: 4,
             timeout_ms: 5000,
+            heap_limit_bytes: DEFAULT_HEAP_LIMIT_BYTES,
         }
     }
 }

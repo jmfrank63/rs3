@@ -167,6 +167,7 @@ pub struct OpError {
 pub enum ScriptFailure {
     JsError,
     JsTimeout,
+    JsHeapLimit,
     ReplayDiverged,
 }
 
@@ -175,6 +176,7 @@ impl ScriptFailure {
         match self {
             Self::JsError => "js_error",
             Self::JsTimeout => "js_timeout",
+            Self::JsHeapLimit => "js_heap_limit",
             Self::ReplayDiverged => "replay_diverged",
         }
     }
@@ -1139,6 +1141,7 @@ mod tests {
     fn script_failures_have_stable_codes() {
         assert_eq!(ScriptFailure::JsError.code(), "js_error");
         assert_eq!(ScriptFailure::JsTimeout.code(), "js_timeout");
+        assert_eq!(ScriptFailure::JsHeapLimit.code(), "js_heap_limit");
         assert_eq!(ScriptFailure::ReplayDiverged.code(), "replay_diverged");
     }
 

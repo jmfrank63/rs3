@@ -267,7 +267,9 @@ Errors from rs3 have `content-type: application/json` and the body
 | 422 | `js_error` | PATCH of `throw new Error("boom")` | `{"error":"js_error","message":"Uncaught Error: boom"}` |
 | 422 | `js_error` | PATCH of `let a = ;` | `{"error":"js_error","message":"Uncaught SyntaxError: Unexpected token ';'"}` |
 | 422 | `js_depth_limit` | PATCH of `me` = `Deno.core.ops.op_rs3_patch("me")` | `{"error":"js_depth_limit","message":"PATCH nesting depth limit (4) exceeded: me -> me -> me -> me -> me"}` |
+| 422 | `js_heap_limit` | PATCH of an allocating script `let a = []; while (true) a.push("x".repeat(1 << 20))` | `{"error":"js_heap_limit","message":"script exceeded the 67108864 byte heap limit"}` |
 | 504 | `js_timeout` | PATCH of `while(true){}` (answered after about 5 s) | `{"error":"js_timeout","message":"script exceeded the 5000 ms execution limit"}` |
+| 503 | `js_busy` | PATCH while every JS worker is busy and the queue is full | `{"error":"js_busy","message":"the JS job queue is full"}` |
 | 500 | `internal` | a fault in the JS host (taken from the code; it cannot be triggered on demand) | `{"error":"internal","message":"internal error"}` |
 | 409 | `turn_conflict` | `POST /sessions/{id}/turns` that skips a turn number or changes a recorded prompt | `{"error":"turn_conflict","message":"turn does not follow the session or its prompt differs from the recorded one"}` |
 | 503 | `goals_unavailable` | a goal or session route without `STORAGE.PATH` | `{"error":"goals_unavailable","message":"goals need a database; set STORAGE.PATH"}` |
@@ -284,8 +286,9 @@ Two answers come from actix-web itself, not from rs3:
 | 404 | unknown path (`GET /nope`) | empty body |
 | 405 | known path, wrong method (`POST /`, `PUT /key/x`) | empty body, with an `allow` header listing the methods |
 
-What a PATCH script can do, and the limits that produce 422 `js_depth_limit`
-and 504 `js_timeout`, are described in the JavaScript ops and Limits sections.
+What a PATCH script can do, and the limits that produce 422 `js_depth_limit`,
+422 `js_heap_limit`, 504 `js_timeout` and 503 `js_busy`, are described in the
+JavaScript ops and Limits sections.
 
 ## Goals
 
@@ -328,7 +331,7 @@ that owns the goal (or `null`).
 committed so far, so a running generation goal shows a growing prefix. `paused` means a worker
 was taken away from the goal and it waits to resume. When `status` is `failed`, `error` is
 `journal_corrupt` (the goal's log failed its checksum), `replay_diverged` (the script did not repeat what the
-log recorded), `js_error`, `js_timeout` or `storage_failure` (a worker hit a storage error; the goal resumes on the
+log recorded), `js_error`, `js_timeout`, `js_heap_limit` or `storage_failure` (a worker hit a storage error; the goal resumes on the
 next start).
 
 **`GET /goals/generated`** answers 200 `{"generated":n}`, the tokens this node has sampled since it started.
@@ -578,18 +581,39 @@ scripts after upgrading) is in [docs/js-ops.md](docs/js-ops.md).
   nested scripts included, is terminated and the PATCH answers 504
   `js_timeout`. If the stall is inside the host rather than in JavaScript, a
   backstop answers the same 504 2 s later.
-- Both are hard stops, even when the script catches the error. Both are set
+- **V8 heap limit: 64 MiB per runtime** (`heap_limit_bytes` in `JsSettings`,
+  clamped to at least 8 MiB). Every runtime of a PATCH chain (nested scripts
+  included) and of a script goal is created with this limit. A script that
+  allocates past it is stopped; every later op returns an empty string and
+  writes nothing, and the PATCH answers 422 `js_heap_limit` with the message
+  `script exceeded the 67108864 byte heap limit` (the configured byte count).
+  The server process survives and the worker serves the next request. Store
+  writes made before the stop stay. A script goal that hits the heap limit
+  ends `failed` with error `js_heap_limit`.
+- **Bounded queue: 503 `js_busy`.** The JS pool has `queue_capacity` queue
+  slots (16 per worker by default). When all workers are busy and the queue
+  is full, a new PATCH answers 503
+  `{"error":"js_busy","message":"the JS job queue is full"}` immediately,
+  runs no script and writes nothing; when the queue has room, the request
+  waits and runs once a worker is free. Script goals share the JS workers
+  and wait for room rather than failing.
+- **Client disconnect.** If the client closes its connection while a PATCH
+  is queued, the job never starts; if the script is running, it and its
+  nested runtimes are terminated promptly (without waiting for the 5 s
+  timeout) and the worker becomes free for the next request. Every later op
+  returns an empty string and writes nothing. Cancellation is not logged as
+  a timeout or script error. Script goals are not tied to the client that
+  created them and are not cancelled.
+- These stops are hard, even when the script catches the error. They are set
   in code (`JsSettings`) and cannot be configured at runtime.
-- Neither stop rolls back writes. A script that inserts `w2` with
+- None of these stops rolls back writes. A script that inserts `w2` with
   `op_rs3_insert` and then loops forever answers 504, and `GET /key/w2`
   afterwards answers `"kept"`.
 - Other routes keep being answered while a script runs. Other PATCH requests
   run while a JS worker is free (there is one per available CPU); otherwise
-  they wait in the queue. Script goals run on the same JS workers, so up to
-  `SCHEDULER.WORKERS` running script goals take workers away from PATCH
-  requests.
-- **There is no heap limit yet** (planned for v2). A script that allocates
-  without bound can exhaust V8's heap and abort the whole process.
+  they wait in the queue while it has room. Script goals run on the same JS
+  workers, so up to `SCHEDULER.WORKERS` running script goals take workers
+  away from PATCH requests.
 - Without `STORAGE.PATH` the store lives in memory, so every restart
   (including systemd's restart after a crash) starts with an empty store. With
   `STORAGE.PATH`, the data is loaded again at the next start.
@@ -614,8 +638,10 @@ Compared with the 2021 version (git tag `msc`):
   `opSync`. A missing key throws a catchable `Error`, and bad input a
   `TypeError` (2021 crashed the server).
 - **PATCH errors have status codes:** 422 `js_error`, 422 `js_depth_limit`,
-  504 `js_timeout` or 500 `internal` (2021 panicked on a script error).
-- **The depth limit and the timeout are new** (see Limits).
+  422 `js_heap_limit`, 504 `js_timeout`, 503 `js_busy` or 500 `internal`
+  (2021 panicked on a script error).
+- **The depth limit, timeout, heap limit, disconnect cancellation and
+  fail-fast queue are new** (see Limits).
 - **Configuration is strict.** A malformed or BOM-prefixed dotenv file stops
   startup, and only the documented dotted keys (`SERVER.*`, `STORAGE.PATH`,
   `SCHEDULER.*`, `MODEL.*`, `CHECKER.*`, `CLUSTER.*`) are read (2021 ignored
@@ -684,12 +710,13 @@ executable memory, and rs3 crashes at the first PATCH. The filter has no
 memory protection keys (PKU) or any other feature only some x86_64 CPUs have,
 so a `pkey_*` call fails with `EPERM`.
 
-`MemoryMax=1G` together with `MemorySwapMax=0` caps the whole service, because
-V8 has no heap limit yet (see Limits) and each JS worker runs its own isolates.
-`MemorySwapMax=0` matters on a host with swap: without it, rs3 would be swapped
-out past the cap instead of killed. Reaching the cap kills rs3 inside its own
-cgroup instead of other services on the host, and rs3 restarts with an empty
-store.
+`MemoryMax=1G` together with `MemorySwapMax=0` still caps the whole service.
+Each V8 runtime now has a 64 MiB heap limit (see Limits), but a PATCH chain can
+nest up to 4 runtimes, every JS worker runs its own isolates, and store list
+copies add memory, so the service still needs the cap. `MemorySwapMax=0`
+matters on a host with swap: without it, rs3 would be swapped out past the cap
+instead of killed. Reaching the cap kills rs3 inside its own cgroup instead of
+other services on the host, and rs3 restarts with an empty store.
 
 Size the value to the server. Memory use grows with the number of CPUs (rs3
 runs one actix worker and one JS worker per CPU) and with the stored data:
@@ -698,6 +725,10 @@ runs one actix worker and one JS worker per CPU) and with the stored data:
   scripts (measured: 3 MiB idle, 33–43 MiB on 4 CPUs after hundreds of
   nested PATCHes with an empty store).
 - **Stored data:** about 1.5× its size (keys plus values).
+- **Script heaps:** each live runtime can hold up to 64 MiB; one PATCH can
+  nest up to 4 runtimes, so a busy JS worker can hold up to 256 MiB in script
+  heaps. A single allocating script now stops at its heap limit before
+  reaching `MemoryMax=`.
 - **Copies of the whole store:** each `GET /list` and each `op_rs3_list()`
   that runs at the same time briefly needs about 5× the stored data. Up to
   one of each per CPU can run at once, so the worst case is 2 × CPUs copies.
@@ -708,7 +739,7 @@ runs one actix worker and one JS worker per CPU) and with the stored data:
 Rule of thumb:
 
 ```text
-MemoryMax ≥ 10 MiB + 8 MiB × CPUs + stored data × (2 + 12 × CPUs)
+MemoryMax ≥ 10 MiB + 8 MiB × CPUs + stored data × (2 + 12 × CPUs) + script heaps
 ```
 
 Turned around, keep the stored data below
@@ -808,8 +839,8 @@ sudo systemctl restart rs3
 The systemd.unit documentation (systemd 255) says: "systemctl reset-failed
 will cause the restart rate counter for a service to be flushed".
 
-A crash (for example heap exhaustion, which has no limit yet, or an OOM kill
-at `MemoryMax=`) restarts rs3 after 2 s (with an empty store, unless `STORAGE.PATH` is set). Repeated crashes
+A crash (for example an OOM kill at `MemoryMax=`, while a single script now
+stops at its 64 MiB heap limit) restarts rs3 after 2 s (with an empty store, unless `STORAGE.PATH` is set). Repeated crashes
 hit the same start limit. Because any client can trigger such a crash, a
 client that crashes rs3 about six times within 60 s takes it down until an
 operator runs the two commands above.

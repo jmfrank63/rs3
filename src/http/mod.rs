@@ -369,6 +369,231 @@ pub(crate) mod tests {
         state
     }
 
+    /// A state seeded with `pairs` whose JS pool is a dedicated executor with
+    /// one worker and a small heap limit.
+    fn heap_state(pairs: &[(&str, &str)]) -> AppState {
+        let state = AppState {
+            js: crate::js::dedicated_executor(crate::js::JsSettings {
+                workers: 1,
+                queue_capacity: 16,
+                heap_limit_bytes: crate::js::MIN_HEAP_LIMIT_BYTES,
+                ..crate::js::JsSettings::default()
+            }),
+            ..test_state()
+        };
+        for (k, v) in pairs {
+            state.store.insert((*k).to_owned(), (*v).to_owned());
+        }
+        state
+    }
+
+    /// A state seeded with `pairs` whose JS pool is a dedicated executor with
+    /// `settings`.
+    fn js_state(settings: crate::js::JsSettings, pairs: &[(&str, &str)]) -> AppState {
+        let state = AppState {
+            js: crate::js::dedicated_executor(settings),
+            ..test_state()
+        };
+        for (k, v) in pairs {
+            state.store.insert((*k).to_owned(), (*v).to_owned());
+        }
+        state
+    }
+
+    /// Wait, bounded, until `key` exists in the store of `state`.
+    async fn wait_for_key(state: &AppState, key: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while state.store.get(key).is_err() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("key {key} never appeared"));
+    }
+
+    #[actix_web::test]
+    async fn heap_limit_is_422_js_heap_limit_and_server_keeps_serving() {
+        let limit = crate::js::MIN_HEAP_LIMIT_BYTES;
+        let state = heap_state(&[
+            (
+                "grow",
+                "Deno.core.ops.op_rs3_insert('{\"marker\":\"1\"}'); \
+                 let a = []; while (true) a.push('x'.repeat(1 << 20))",
+            ),
+            ("m", "6*20"),
+        ]);
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        let resp = atest::call_service(&app, patch_req("grow").to_request()).await;
+        let body = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "js_heap_limit").await;
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "error": "js_heap_limit",
+                "message": format!("script exceeded the {limit} byte heap limit")
+            })
+        );
+        assert_eq!(state.store.get("marker"), Ok("1".to_owned()));
+        let (code, body) = send(&app, patch_req("m").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, web::Bytes::from_static(br#""120""#));
+        let (code, body) = send(&app, get_req("/").to_request()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, web::Bytes::from_static(br#""Welcome to rs3""#));
+    }
+
+    #[actix_web::test]
+    async fn heap_limit_in_nested_patch_stops_the_whole_job() {
+        let state = heap_state(&[
+            (
+                "inner",
+                "Deno.core.ops.op_rs3_insert('{\"inner_before\":\"1\"}'); \
+                 let a = []; while (true) a.push('x'.repeat(1 << 20))",
+            ),
+            (
+                "outer",
+                "try { Deno.core.ops.op_rs3_patch('inner') } catch (e) {} \
+                 Deno.core.ops.op_rs3_insert('{\"after\":\"1\"}'); 'done'",
+            ),
+        ]);
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        let resp = atest::call_service(&app, patch_req("outer").to_request()).await;
+        let body = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "js_heap_limit").await;
+        assert_eq!(body["error"], "js_heap_limit");
+        assert_eq!(state.store.get("inner_before"), Ok("1".to_owned()));
+        assert!(state.store.get("after").is_err());
+    }
+
+    #[actix_web::test]
+    async fn dropping_a_patch_future_cancels_the_running_script_and_the_queued_one() {
+        use std::time::{Duration, Instant};
+
+        let state = js_state(
+            crate::js::JsSettings {
+                workers: 1,
+                queue_capacity: 1,
+                timeout_ms: 5000,
+                ..crate::js::JsSettings::default()
+            },
+            &[
+                (
+                    "running",
+                    "Deno.core.ops.op_rs3_insert('{\"started\":\"1\"}'); \
+                     const end = Date.now() + 2000; \
+                     while (Date.now() < end) {} \
+                     Deno.core.ops.op_rs3_insert('{\"finished\":\"1\"}'); 'ok'",
+                ),
+                (
+                    "queued",
+                    "Deno.core.ops.op_rs3_insert('{\"queued_ran\":\"1\"}'); 'q'",
+                ),
+                ("m", "6*20"),
+            ],
+        );
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        // The running request is dropped while the script runs; the queued
+        // request is dropped while waiting in the single queue slot.
+        let run = async {
+            let job = atest::call_service(&app, patch_req("running").to_request());
+            tokio::time::timeout(Duration::from_millis(200), job)
+                .await
+                .is_err()
+        };
+        let queued = async {
+            wait_for_key(&state, "started").await;
+            let job = atest::call_service(&app, patch_req("queued").to_request());
+            tokio::time::timeout(Duration::from_millis(20), job)
+                .await
+                .is_err()
+        };
+        let (running_dropped, queued_dropped) = tokio::join!(run, queued);
+        assert!(running_dropped, "the running request answered too early");
+        assert!(queued_dropped, "the queued request answered too early");
+        // The cancelled running job freed the worker before its 2 s loop ended.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let canary = loop {
+            let (code, body) = tokio::time::timeout(
+                Duration::from_secs(1),
+                send(&app, patch_req("m").to_request()),
+            )
+            .await
+            .expect("the worker stayed busy after cancellation");
+            if code == StatusCode::SERVICE_UNAVAILABLE {
+                // A cancelled job already in the queue still occupies its slot
+                // until the worker takes and skips it.
+                assert!(Instant::now() < deadline, "the queue stayed full");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                continue;
+            }
+            break (code, body);
+        };
+        assert_eq!(canary.0, StatusCode::OK);
+        assert_eq!(canary.1, web::Bytes::from_static(br#""120""#));
+        assert!(state.store.get("finished").is_err());
+        assert!(state.store.get("queued_ran").is_err());
+    }
+
+    #[actix_web::test]
+    async fn full_queue_answers_503_js_busy_immediately() {
+        use std::time::{Duration, Instant};
+
+        let state = js_state(
+            crate::js::JsSettings {
+                workers: 1,
+                queue_capacity: 1,
+                timeout_ms: 5000,
+                ..crate::js::JsSettings::default()
+            },
+            &[
+                (
+                    "block",
+                    "Deno.core.ops.op_rs3_insert('{\"started\":\"1\"}'); \
+                     const end = Date.now() + 400; \
+                     while (Date.now() < end) {} 'ok'",
+                ),
+                ("queued", "6*20"),
+                (
+                    "third",
+                    "Deno.core.ops.op_rs3_insert('{\"third_ran\":\"1\"}'); 't'",
+                ),
+            ],
+        );
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        let blocking = async {
+            let (code, body) = send(&app, patch_req("block").to_request()).await;
+            (code, body)
+        };
+        let queued = async {
+            wait_for_key(&state, "started").await;
+            let (code, body) = send(&app, patch_req("queued").to_request()).await;
+            (code, body)
+        };
+        let third = async {
+            wait_for_key(&state, "started").await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let start = Instant::now();
+            let resp = atest::call_service(&app, patch_req("third").to_request()).await;
+            let code = resp.status();
+            let body = atest::read_body(resp).await;
+            (code, body, start.elapsed())
+        };
+        let (blocking, queued, (third_status, third_body, third_elapsed)) =
+            tokio::join!(blocking, queued, third);
+        assert_eq!(blocking.0, StatusCode::OK);
+        assert_eq!(blocking.1, web::Bytes::from_static(br#""ok""#));
+        assert_eq!(queued.0, StatusCode::OK);
+        assert_eq!(queued.1, web::Bytes::from_static(br#""120""#));
+        assert_eq!(third_status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            third_body,
+            web::Bytes::from_static(br#"{"error":"js_busy","message":"the JS job queue is full"}"#)
+        );
+        assert!(
+            third_elapsed < Duration::from_millis(300),
+            "the refused request waited {third_elapsed:?}"
+        );
+        assert!(state.store.get("third_ran").is_err());
+    }
+
     /// The exact `js_timeout` body for a `ms` limit.
     fn timeout_body(ms: u64) -> web::Bytes {
         web::Bytes::from(format!(

@@ -33,6 +33,8 @@ pub struct ExecCtx {
     pub(crate) chain: Vec<String>,
     /// How many PATCH levels the job may run, counting the PATCHed key.
     pub(crate) max_patch_depth: u32,
+    /// V8 heap limit in bytes for every runtime of this job.
+    pub(crate) heap_limit_bytes: usize,
     /// The job's shared state: host fault and depth stop. Shared by every
     /// level of one job, so the executor sees a stop even if a script caught
     /// the error `op_rs3_patch` threw.
@@ -65,6 +67,7 @@ impl ExecCtx {
             depth: 0,
             chain: vec![root.to_owned()],
             max_patch_depth,
+            heap_limit_bytes: crate::js::DEFAULT_HEAP_LIMIT_BYTES,
             job,
             log: None,
             cluster: None,
@@ -88,6 +91,7 @@ impl ExecCtx {
             depth: self.depth + 1,
             chain,
             max_patch_depth: self.max_patch_depth,
+            heap_limit_bytes: self.heap_limit_bytes,
             job: Arc::clone(&self.job),
             log: self.log.clone(),
             cluster: self.cluster.clone(),
@@ -335,7 +339,7 @@ fn finish_write(
 /// writes made before the stop stay, writes after it are refused.
 fn live_ctx(state: &OpState) -> Result<Option<&ExecCtx>, JsErrorBox> {
     let ctx = state.borrow::<ExecCtx>();
-    if ctx.job.timed_out() {
+    if ctx.job.quietly_stopped() {
         Ok(None)
     } else if ctx.job.host_fault() {
         Err(internal_error())
@@ -639,15 +643,18 @@ fn op_rs3_patch(state: &mut OpState, #[scoped] key: StrArg) -> Result<String, Js
     }
     // Never throw into a terminating script: an Err here would cancel its
     // termination (see live_ctx).
-    if ctx.job.timed_out() {
+    if ctx.job.quietly_stopped() {
         return Ok(String::new());
     }
     // Every variant is listed, so a new one must be classified here.
     result.map_err(|e| match e {
         // Nested runs never classify depth or timeouts (the executor does that
         // once), so these arms are unreachable today.
-        e @ ExecError::DepthLimit { .. } => JsErrorBox::generic(e.to_string()),
-        e @ ExecError::Timeout { .. } => JsErrorBox::generic(e.to_string()),
+        e @ (ExecError::DepthLimit { .. }
+        | ExecError::Timeout { .. }
+        | ExecError::HeapLimit { .. }
+        | ExecError::Busy
+        | ExecError::Cancelled) => JsErrorBox::generic(e.to_string()),
         ExecError::Script { message } => JsErrorBox::generic(
             message
                 .strip_prefix("Uncaught ")
@@ -844,9 +851,12 @@ mod tests {
     fn run_ctx_on(exec: &JsExecutor, ctx: ExecCtx, source: &str) -> Result<String, ExecError> {
         let source = source.to_owned();
         let job = Arc::clone(&ctx.job);
-        block_on(exec.run_job(job, "test".to_owned(), move || {
-            run_script(ctx, "test", source)
-        }))
+        block_on(exec.run_job(
+            job,
+            "test".to_owned(),
+            move || run_script(ctx, "test", source),
+            false,
+        ))
     }
 
     /// A dedicated one-worker executor with a 300 ms timeout.

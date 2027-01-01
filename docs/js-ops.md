@@ -13,10 +13,10 @@ Every op takes and returns strings. Errors are ordinary JavaScript exceptions
 that a script can catch with `try`/`catch`. After a nested host fault, every op
 throws `Error: internal error` for the rest of the PATCH. After the nesting
 depth limit has refused an `op_rs3_patch`, every op throws that same depth
-error. After the execution timeout, every op returns an empty string and
-touches nothing. An object or symbol argument still throws its `TypeError`,
-because arguments are converted before the timeout is checked. See Errors and
-Sandbox and known limits.
+error. After the execution timeout, a V8 heap stop or a client-disconnect
+cancellation, every op returns an empty string and touches nothing. An object
+or symbol argument still throws its `TypeError`, because arguments are
+converted before the stop is checked. See Errors and Sandbox and known limits.
 
 ## Migrating from the legacy API
 
@@ -27,11 +27,11 @@ Neither exists any more. Rewrite old scripts with this table:
 | Old call | New call | Argument | Returns | Throws when |
 |----------|----------|----------|---------|-------------|
 | `Deno.core.ops();` | delete the statement | none | none | calling it now throws `TypeError: Deno.core.ops is not a function`, because `Deno.core.ops` is a plain object |
-| `Deno.core.opSync("rs3_list", "")` | `Deno.core.ops.op_rs3_list()` | none; extra arguments are ignored | the inner `GET /list` text, such as `[{"k" : "v"}]`, sorted by key in byte order; `[]` when the store is empty | after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after the timeout: returns an empty string and touches nothing (see Errors) |
-| `Deno.core.opSync("rs3_get", key)` | `Deno.core.ops.op_rs3_get(key)` | the key, coerced to a string | the value | the key is missing: `Error` with message `key not found: <key>` (legacy: the server panicked); after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after the timeout: returns an empty string and touches nothing (see Errors) |
-| `Deno.core.opSync("rs3_insert", json)` | `Deno.core.ops.op_rs3_insert(json)` | a JSON object whose values are all strings, passed as a string | the compact echo, such as `{"k":"v"}` | malformed JSON: `TypeError` whose message starts with `malformed JSON:`; wrong shape: `TypeError` whose message starts with `invalid input:`; nothing is written on error; after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after the timeout: returns an empty string and touches nothing (see Errors) |
-| `Deno.core.opSync("rs3_delete", key)` | `Deno.core.ops.op_rs3_delete(key)` | the key | the value the key held | the key is missing: `Error` with message `key not found: <key>`; after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after the timeout: returns an empty string and touches nothing (see Errors) |
-| `Deno.core.opSync("rs3_patch", key)` | `Deno.core.ops.op_rs3_patch(key)` | the key | `String(completion value)` of that key's script, run in a fresh nested runtime | the key is missing; the nested script fails, rethrown as `Error` with the nested message minus its leading `Uncaught `; the calling script used up so much stack that the nested runtime cannot start, thrown as `Error` with the message `RangeError: not enough stack to start a nested script` (a script error, 422 `js_error` when uncaught); the nested runtime hits a host fault, thrown as `Error: internal error`; the whole PATCH then answers 500 even if the script catches it, and every later op throws the same error; the call would nest deeper than the depth limit (4 scripts, counting the PATCHed key), thrown as `Error` with the message `PATCH nesting depth limit (4) exceeded: <key chain>` before the key is read; the whole PATCH then answers 422 `js_depth_limit` even if the script catches it. After the execution timeout it returns an empty string and runs nothing; the whole PATCH answers 504 `js_timeout` |
+| `Deno.core.opSync("rs3_list", "")` | `Deno.core.ops.op_rs3_list()` | none; extra arguments are ignored | the inner `GET /list` text, such as `[{"k" : "v"}]`, sorted by key in byte order; `[]` when the store is empty | after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after a timeout, heap stop or cancel: returns an empty string and touches nothing (see Errors) |
+| `Deno.core.opSync("rs3_get", key)` | `Deno.core.ops.op_rs3_get(key)` | the key, coerced to a string | the value | the key is missing: `Error` with message `key not found: <key>` (legacy: the server panicked); after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after a timeout, heap stop or cancel: returns an empty string and touches nothing (see Errors) |
+| `Deno.core.opSync("rs3_insert", json)` | `Deno.core.ops.op_rs3_insert(json)` | a JSON object whose values are all strings, passed as a string | the compact echo, such as `{"k":"v"}` | malformed JSON: `TypeError` whose message starts with `malformed JSON:`; wrong shape: `TypeError` whose message starts with `invalid input:`; nothing is written on error; after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after a timeout, heap stop or cancel: returns an empty string and touches nothing (see Errors) |
+| `Deno.core.opSync("rs3_delete", key)` | `Deno.core.ops.op_rs3_delete(key)` | the key | the value the key held | the key is missing: `Error` with message `key not found: <key>`; after a nested host fault: `Error: internal error` (see Errors); after the depth limit stopped the PATCH: the same depth error; after a timeout, heap stop or cancel: returns an empty string and touches nothing (see Errors) |
+| `Deno.core.opSync("rs3_patch", key)` | `Deno.core.ops.op_rs3_patch(key)` | the key | `String(completion value)` of that key's script, run in a fresh nested runtime | the key is missing; the nested script fails, rethrown as `Error` with the nested message minus its leading `Uncaught `; the calling script used up so much stack that the nested runtime cannot start, thrown as `Error` with the message `RangeError: not enough stack to start a nested script` (a script error, 422 `js_error` when uncaught); the nested runtime hits a host fault, thrown as `Error: internal error`; the whole PATCH then answers 500 even if the script catches it, and every later op throws the same error; the call would nest deeper than the depth limit (4 scripts, counting the PATCHed key), thrown as `Error` with the message `PATCH nesting depth limit (4) exceeded: <key chain>` before the key is read; the whole PATCH then answers 422 `js_depth_limit` even if the script catches it. After a timeout, heap stop or cancel it returns an empty string and runs nothing; the whole PATCH answers 504 `js_timeout`, 422 `js_heap_limit`, or is cancelled |
 
 The legacy `Deno.core.opSync` function no longer exists either, and calling it
 throws a `TypeError`. The old example script also called an op named `op_list`
@@ -108,6 +108,23 @@ table is the migration path.
   `js_timeout` (see PATCH results). An object or symbol argument still throws
   its `TypeError`, because arguments are converted before the timeout is
   checked. Store writes made before the stop stay.
+- **Heap limit.** Each runtime of a PATCH or script goal has a 64 MiB V8 heap
+  limit (`heap_limit_bytes` in `JsSettings`, clamped to at least 8 MiB). A
+  script that allocates past it is stopped, nested runtimes included. Every
+  later op returns an empty string and writes nothing, and the whole PATCH
+  answers 422 `js_heap_limit` with the message
+  `script exceeded the 67108864 byte heap limit` (see PATCH results). The
+  server process stays alive and the worker serves the next job. Store
+  writes made before the stop stay. A script goal that hits the heap limit
+  ends `failed` with error `js_heap_limit`.
+- **Client disconnect.** If the client closes its connection while its PATCH
+  is queued or running, the job is cancelled. A queued job never starts; a
+  running script, nested runtimes included, is terminated promptly without
+  waiting for the 5000 ms timeout, and the worker serves the next job. Every
+  later op returns an empty string and writes nothing. Writes committed
+  before the cancellation stay. Cancellation is not logged as a timeout or
+  script error, and no response is sent because the client is gone. Script
+  goals are not tied to an HTTP client and are not cancelled by it.
 
 ## PATCH results
 
@@ -162,19 +179,33 @@ table is the migration path.
   `{"error":"js_timeout","message":"script exceeded the 5000 ms execution limit"}`.
   This holds even when the script had already computed a value at the moment
   of the stop.
+- **Heap limit: 422.** A PATCH that exceeds the 64 MiB heap limit answers
+  `{"error":"js_heap_limit","message":"script exceeded the 67108864 byte heap limit"}`
+  (the message names the configured limit in bytes). This holds even when a
+  nested runtime hit the limit and the script caught the error.
+- **Queue full: 503.** When every JS worker is busy and the
+  `queue_capacity` (16 per worker by default) queue slots are full, a new
+  PATCH answers
+  `{"error":"js_busy","message":"the JS job queue is full"}` immediately,
+  runs no script and writes nothing. A queued PATCH whose client stays
+  connected waits for room and runs when a worker is free.
 - **Missing key: 404.** PATCH of a key that does not exist answers
   `{"error":"not_found","message":"key not found: <key>"}` without running
   anything.
 
 When more than one of these applies to the same PATCH, a host fault (500) wins
-over a timeout (504), a timeout wins over the depth limit (422 `js_depth_limit`),
-and the depth limit wins over the script's own error (422 `js_error`).
+over a timeout (504), a timeout wins over the heap limit (422 `js_heap_limit`),
+the heap limit wins over the depth limit (422 `js_depth_limit`), and the depth
+limit wins over the script's own error (422 `js_error`).
 
 ## Runtime model
 
 - Every PATCH runs its script in a fresh runtime on a dedicated `rs3-js`
   thread, never on an HTTP worker. The runtime is dropped when the script
   finishes.
+- If the client closes its connection, the job is cancelled (see Errors);
+  nested runtimes are terminated together and the worker becomes free for the
+  next request.
 - Because each script gets its own runtime, top-level `let`, `const`,
   `function` and `class` declarations in two scripts never collide, even when
   one script runs the other through `op_rs3_patch`. Nothing but the store is
@@ -250,14 +281,24 @@ and the depth limit wins over the script's own error (422 `js_error`).
   rather than in JavaScript, such as a stdout pipe that nobody drains, cannot
   be terminated: a backstop answers 504 2 s later (7000 ms after pickup), but
   that worker stays busy until the stall ends.
-- Both limits are set in code (`JsSettings`) and cannot be set through the
-  environment.
-- Neither stop rolls anything back. There are no transactions, so store writes
-  a script made before the depth stop or the timeout stay.
-- **Heap exhaustion is not covered.** A script that allocates without bound,
-  such as `let a = []; while (true) a.push(1)`, can exhaust V8's heap and
-  abort the server process before the timeout ends it. A memory limit is
-  planned for v2. Do not store such scripts.
+- **V8 heap limit: 64 MiB.** Each runtime has the heap limit
+  `heap_limit_bytes` in `JsSettings` (default 64 MiB, clamped to at least
+  8 MiB), nested runtimes included. A script that allocates past it, such as
+  `let a = []; while (true) a.push(1)`, is stopped and the PATCH answers 422
+  `js_heap_limit`; the server process stays alive and the worker serves the
+  next request. A script goal fails with `js_heap_limit`.
+- **Bounded queue.** The pool queues at most `queue_capacity` jobs (16 per
+  worker by default). When the queue is full, a new PATCH answers 503
+  `js_busy` immediately instead of waiting; script goals wait for room and
+  never fail because the queue is full.
+- **Client disconnect.** A closed client connection cancels its queued or
+  running PATCH job promptly (see Errors); the worker becomes free and later
+  ops touch nothing.
+- All these limits are set in code (`JsSettings`) and cannot be set through
+  the environment.
+- None of these stops rolls anything back. There are no transactions, so
+  store writes a script made before a depth stop, timeout, heap stop or
+  cancellation stay.
 
 ## Worked example
 

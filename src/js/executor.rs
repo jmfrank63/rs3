@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::oplog::OpLog;
@@ -35,6 +36,8 @@ struct Limits {
     max_patch_depth: u32,
     /// How long one job may run once a worker picked it up, in milliseconds.
     timeout_ms: u64,
+    /// V8 heap limit of every runtime, in bytes.
+    heap_limit_bytes: usize,
 }
 
 impl Limits {
@@ -48,6 +51,7 @@ impl Limits {
         Limits {
             max_patch_depth: settings.max_patch_depth.clamp(1, 64),
             timeout_ms: settings.timeout_ms.max(1),
+            heap_limit_bytes: settings.heap_limit_bytes.max(super::MIN_HEAP_LIMIT_BYTES),
         }
     }
 }
@@ -133,6 +137,32 @@ pub struct JsExecutor {
     limits: Limits,
 }
 
+/// Cancels its job when dropped, so a caller that goes away (for example a
+/// PATCH client disconnecting) stops a queued or running job. Disarmed once
+/// the caller has its answer.
+struct CancelOnDrop {
+    job: Arc<JobState>,
+    armed: bool,
+}
+
+impl CancelOnDrop {
+    fn new(job: Arc<JobState>) -> Self {
+        Self { job, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.job.cancel();
+        }
+    }
+}
+
 impl JsExecutor {
     /// Spawn `settings.workers` threads named `rs3-js-{i}` with
     /// `settings.stack_bytes` of stack, each running its own tokio
@@ -210,11 +240,15 @@ impl JsExecutor {
 
     /// Run `f` as the job `job`, labelled `label` in the timeout log line, on a
     /// JS worker with its tokio runtime entered, and return its classified
-    /// result. Waits while the queue is full. The job is armed when a worker
-    /// picks it up: past `timeout_ms` the watchdog terminates every runtime
-    /// registered in `job` and the job answers `ExecError::Timeout`. A
-    /// panicking job answers `ExecError::Internal`; a closed pool or a dropped
-    /// reply answers `ExecError::Unavailable`.
+    /// result. When `wait_for_room` is false and the queue is full, the job is
+    /// refused with `ExecError::Busy` immediately; when true, the caller waits
+    /// for a queue slot. A caller that drops the returned future cancels the
+    /// job (a queued job never starts; a running job's isolates terminate).
+    /// The job is armed when a worker picks it up: past `timeout_ms` the
+    /// watchdog terminates every runtime registered in `job` and the job
+    /// answers `ExecError::Timeout`. A panicking job answers
+    /// `ExecError::Internal`; a closed pool or a dropped reply answers
+    /// `ExecError::Unavailable`.
     ///
     /// Backstop: once a worker picked the job up, the caller waits at most
     /// `timeout_ms` plus `BACKSTOP_GRACE` for the reply. Past that it logs one
@@ -223,23 +257,45 @@ impl JsExecutor {
     /// it then serves the next job. Queue wait is not timed: a deadline counted
     /// from enqueue would answer 504 for queued jobs that still run, and
     /// write, later.
-    pub(crate) async fn run_job<F>(&self, job: Arc<JobState>, label: String, f: F) -> Reply
+    pub(crate) async fn run_job<F>(
+        &self,
+        job: Arc<JobState>,
+        label: String,
+        f: F,
+        wait_for_room: bool,
+    ) -> Reply
     where
         F: FnOnce() -> Reply + Send + 'static,
     {
         let (started, started_rx) = oneshot::channel();
         let (reply, mut reply_rx) = oneshot::channel();
         let waits = Arc::clone(&job);
-        self.tx
-            .send(Envelope {
-                run: Box::new(f),
-                job,
-                label,
-                started,
-                reply,
-            })
-            .await
-            .map_err(|_| ExecError::Unavailable)?;
+        let mut cancel = CancelOnDrop::new(Arc::clone(&job));
+        let envelope = Envelope {
+            run: Box::new(f),
+            job,
+            label,
+            started,
+            reply,
+        };
+        if wait_for_room {
+            self.tx.send(envelope).await.map_err(|_| {
+                cancel.disarm();
+                ExecError::Unavailable
+            })?;
+        } else {
+            match self.tx.try_send(envelope) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    cancel.disarm();
+                    return Err(ExecError::Busy);
+                }
+                Err(TrySendError::Closed(_)) => {
+                    cancel.disarm();
+                    return Err(ExecError::Unavailable);
+                }
+            }
+        }
         // An Err means the envelope was dropped unrun; the reply then fails
         // too and answers Unavailable below.
         let _ = started_rx.await;
@@ -247,35 +303,48 @@ impl JsExecutor {
         // Time the job spent waiting for the cluster extends the backstop as well.
         let deadline = Instant::now() + limit;
         let credit = wait_credit(Duration::from_millis(self.limits.timeout_ms));
+        let mut outcome = None;
         while !waits.remaining(deadline, credit).is_zero() {
             match tokio::time::timeout(waits.remaining(deadline, credit), &mut reply_rx).await {
-                Ok(Ok(result)) => return result,
-                Ok(Err(_)) => return Err(ExecError::Unavailable),
+                Ok(Ok(result)) => {
+                    outcome = Some(result);
+                    break;
+                }
+                Ok(Err(_)) => {
+                    outcome = Some(Err(ExecError::Unavailable));
+                    break;
+                }
                 Err(_) => {}
             }
+        }
+        if let Some(result) = outcome {
+            cancel.disarm();
+            return result;
         }
         eprintln!(
             "error: JS worker did not reply within {} ms",
             limit.as_millis()
         );
+        cancel.disarm();
         Err(ExecError::Timeout {
             limit_ms: self.limits.timeout_ms,
         })
     }
 
     /// Run `job` on a JS worker with its tokio runtime entered and return its
-    /// result. Waits while the queue is full. Every job is armed, so a closure
-    /// that runs longer than `timeout_ms` answers `ExecError::Timeout` (it has
-    /// no runtimes in its job's termination group, so nothing is terminated),
-    /// and the backstop of `run_job`, counted from pickup, answers for a
-    /// closure that never returns in time.
+    /// result. A full queue answers `ExecError::Busy` immediately. Every job
+    /// is armed, so a closure that runs longer than `timeout_ms` answers
+    /// `ExecError::Timeout` (it has no runtimes in its job's termination
+    /// group, so nothing is terminated), and the backstop of `run_job`,
+    /// counted from pickup, answers for a closure that never returns in time.
     /// A panicking job answers `ExecError::Internal`; a closed pool answers
     /// `ExecError::Unavailable`.
     pub async fn run<F>(&self, job: F) -> Result<String, ExecError>
     where
         F: FnOnce() -> Result<String, ExecError> + Send + 'static,
     {
-        self.run_job(Arc::default(), "job".to_owned(), job).await
+        self.run_job(Arc::default(), "job".to_owned(), job, false)
+            .await
     }
 
     /// Run `source` as a script named `name` against `store`. The runtime is
@@ -289,7 +358,8 @@ impl JsExecutor {
         name: String,
         source: String,
     ) -> Result<String, ExecError> {
-        self.execute_with(store, name, source, None, None).await
+        self.execute_with(store, name, source, None, None, false)
+            .await
     }
 
     /// Like `execute`, on a node of `cluster`: the script's writes commit through Raft.
@@ -300,7 +370,7 @@ impl JsExecutor {
         source: String,
         cluster: Arc<Node>,
     ) -> Result<String, ExecError> {
-        self.execute_with(store, name, source, None, Some(cluster))
+        self.execute_with(store, name, source, None, Some(cluster), false)
             .await
     }
 
@@ -315,7 +385,7 @@ impl JsExecutor {
         source: String,
         log: Arc<OpLog>,
     ) -> Result<String, ExecError> {
-        self.execute_with(store, name, source, Some(log), None)
+        self.execute_with(store, name, source, Some(log), None, true)
             .await
     }
 
@@ -326,13 +396,20 @@ impl JsExecutor {
         source: String,
         log: Option<Arc<OpLog>>,
         cluster: Option<Arc<Node>>,
+        wait_for_room: bool,
     ) -> Result<String, ExecError> {
         let job = Arc::new(JobState::default());
         let mut ctx = ExecCtx::new(store, Arc::clone(&job), &name, self.limits.max_patch_depth);
+        ctx.heap_limit_bytes = self.limits.heap_limit_bytes;
         ctx.log = log;
         ctx.cluster = cluster;
-        self.run_job(job, name.clone(), move || run_script(ctx, &name, source))
-            .await
+        self.run_job(
+            job,
+            name.clone(),
+            move || run_script(ctx, &name, source),
+            wait_for_room,
+        )
+        .await
     }
 
     /// An executor whose pool is already gone: every call answers
@@ -356,13 +433,23 @@ impl JsExecutor {
 /// even if it computed a value. Every decision is taken from the job's flags,
 /// never from a message, so a stop answers the same whether or not the script
 /// caught the error. Nested `run_script` calls never classify.
-fn classify(job: &JobState, timed_out: bool, timeout_ms: u64, result: Reply) -> Reply {
+fn classify(
+    job: &JobState,
+    timed_out: bool,
+    timeout_ms: u64,
+    heap_limit_bytes: usize,
+    result: Reply,
+) -> Reply {
     match result {
         Err(ExecError::Internal(_)) => result,
         _ if job.host_fault() => Err(ExecError::Internal("a nested JS runtime failed".into())),
         _ if timed_out => Err(ExecError::Timeout {
             limit_ms: timeout_ms,
         }),
+        _ if job.heap_stopped() => Err(ExecError::HeapLimit {
+            limit_bytes: heap_limit_bytes,
+        }),
+        _ if job.cancelled() => Err(ExecError::Cancelled),
         _ => match job.depth_stop() {
             Some(stop) => Err(ExecError::DepthLimit {
                 limit: stop.limit,
@@ -405,6 +492,10 @@ fn worker_loop(
             started,
             reply,
         } = env;
+        if job.cancelled() {
+            let _ = reply.send(Err(ExecError::Cancelled));
+            continue;
+        }
         // Starts the caller's backstop; the caller may have gone away.
         let _ = started.send(());
         // A deadline past what Instant can hold is no deadline at all.
@@ -432,14 +523,19 @@ fn worker_loop(
             ));
         }
         // The caller may have gone away; that is fine.
-        let _ = reply.send(classify(&job, timed_out, limits.timeout_ms, result));
+        let _ = reply.send(classify(
+            &job,
+            timed_out,
+            limits.timeout_ms,
+            limits.heap_limit_bytes,
+            result,
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use tokio::sync::mpsc::error::TrySendError;
@@ -535,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn full_queue_makes_callers_wait() {
+    fn full_queue_answers_busy_and_a_waiter_is_admitted() {
         let exec = dedicated(1, 1);
         std::thread::scope(|s| {
             // Created inside the scope so a failed assertion drops gate_tx,
@@ -564,7 +660,15 @@ mod tests {
                 reply: reply1,
             });
             assert!(queued.is_ok(), "the queue slot was not free");
-            // The queue is now full: a send that cannot wait is refused.
+            // The queue is now full: a PATCH-style caller is refused at once.
+            let start = std::time::Instant::now();
+            assert_eq!(
+                block_on(exec.run(|| Ok("rejected".to_owned()))),
+                Err(ExecError::Busy)
+            );
+            assert!(start.elapsed() < Duration::from_millis(500));
+            // The same try_send still refuses above capacity (the channel itself
+            // stays bounded).
             let (probe, _probe_rx) = oneshot::channel();
             let refused = exec.tx.try_send(Envelope {
                 run: Box::new(|| Ok(String::new())),
@@ -577,25 +681,17 @@ mod tests {
                 matches!(refused, Err(TrySendError::Full(_))),
                 "queue accepted more than its capacity"
             );
-            // A run() caller waits for room instead of enqueueing. Abandoning
-            // it after a short wait must therefore leave its job unqueued.
-            let ran = Arc::new(AtomicBool::new(false));
-            let flag = Arc::clone(&ran);
-            let abandoned = block_on(async {
-                let job = exec.run(move || {
-                    flag.store(true, Ordering::SeqCst);
-                    Ok("abandoned".to_owned())
-                });
-                tokio::time::timeout(Duration::from_millis(50), job).await
-            });
-            assert!(
-                abandoned.is_err(),
-                "run() returned while the worker was blocked"
-            );
-            // A caller that keeps waiting is admitted once the worker frees up.
+            // A caller that waits for room is admitted once the worker frees up.
             let waiter = {
                 let exec = exec.clone();
-                s.spawn(move || block_on(exec.run(|| Ok("job 2".to_owned()))))
+                s.spawn(move || {
+                    block_on(exec.run_job(
+                        Arc::default(),
+                        "waiter".to_owned(),
+                        || Ok("job 2".to_owned()),
+                        true,
+                    ))
+                })
             };
             gate_tx.send(()).expect("release gate");
             assert_eq!(first.join().expect("job 0 thread"), Ok("job 0".to_owned()));
@@ -609,10 +705,6 @@ mod tests {
             assert_eq!(
                 block_on(exec.run(|| Ok("job 3".to_owned()))),
                 Ok("job 3".to_owned())
-            );
-            assert!(
-                !ran.load(Ordering::SeqCst),
-                "the abandoned job was queued although the queue was full"
             );
         });
     }
@@ -701,28 +793,31 @@ mod tests {
         both.note_host_fault();
         both.stop_depth(stop());
         assert!(matches!(
-            classify(&both, false, 5000, Ok("x".to_owned())),
+            classify(&both, false, 5000, MIB16, Ok("x".to_owned())),
             Err(ExecError::Internal(_))
         ));
         // Depth stop alone overrides a value and a script error.
         let stopped = JobState::default();
         stopped.stop_depth(stop());
-        assert_eq!(classify(&stopped, false, 5000, Ok("x".to_owned())), depth());
-        assert_eq!(classify(&stopped, false, 5000, script()), depth());
+        assert_eq!(
+            classify(&stopped, false, 5000, MIB16, Ok("x".to_owned())),
+            depth()
+        );
+        assert_eq!(classify(&stopped, false, 5000, MIB16, script()), depth());
         // An Internal result stays Internal, with its own detail.
         assert_eq!(
-            classify(&stopped, false, 5000, internal("boom")),
+            classify(&stopped, false, 5000, MIB16, internal("boom")),
             internal("boom")
         );
         // Neither flag: the result is unchanged.
         let clean = JobState::default();
         assert_eq!(
-            classify(&clean, false, 5000, Ok("x".to_owned())),
+            classify(&clean, false, 5000, MIB16, Ok("x".to_owned())),
             Ok("x".to_owned())
         );
-        assert_eq!(classify(&clean, false, 5000, script()), script());
+        assert_eq!(classify(&clean, false, 5000, MIB16, script()), script());
         assert_eq!(
-            classify(&clean, false, 5000, internal("boom")),
+            classify(&clean, false, 5000, MIB16, internal("boom")),
             internal("boom")
         );
     }
@@ -738,26 +833,68 @@ mod tests {
         let faulted = JobState::default();
         faulted.note_host_fault();
         assert!(matches!(
-            classify(&faulted, true, 300, Ok("x".to_owned())),
+            classify(&faulted, true, 300, MIB16, Ok("x".to_owned())),
             Err(ExecError::Internal(_))
         ));
         // A timeout beats a depth stop.
         let stopped = JobState::default();
         stopped.stop_depth(stop());
-        assert_eq!(classify(&stopped, true, 300, Ok("x".to_owned())), timeout);
+        assert_eq!(
+            classify(&stopped, true, 300, MIB16, Ok("x".to_owned())),
+            timeout
+        );
         // A value computed after the stop does not survive it.
         let clean = JobState::default();
-        assert_eq!(classify(&clean, true, 300, Ok("x".to_owned())), timeout);
+        assert_eq!(
+            classify(&clean, true, 300, MIB16, Ok("x".to_owned())),
+            timeout
+        );
         // An Internal result stays Internal.
         assert_eq!(
             classify(
                 &clean,
                 true,
                 300,
+                MIB16,
                 Err(ExecError::Internal("boom".to_owned()))
             ),
             Err(ExecError::Internal("boom".to_owned()))
         );
+    }
+
+    #[test]
+    fn classify_precedence_with_heap_limit() {
+        let stop = || DepthStop {
+            limit: 4,
+            chain: vec!["a".to_owned()],
+        };
+        let heap = Err(ExecError::HeapLimit { limit_bytes: MIB16 });
+        let timeout = Err(ExecError::Timeout { limit_ms: 300 });
+        let stopped = JobState::default();
+        stopped.stop_heap();
+        assert!(stopped.heap_stopped());
+        // Heap limit beats a depth stop and a script result.
+        let both = JobState::default();
+        both.stop_depth(stop());
+        both.stop_heap();
+        assert_eq!(
+            classify(&both, false, 5000, MIB16, Ok("x".to_owned())),
+            heap
+        );
+        // Timeout beats heap limit; host fault beats both.
+        let timed = JobState::default();
+        timed.stop_heap();
+        assert_eq!(
+            classify(&timed, true, 300, MIB16, Ok("x".to_owned())),
+            timeout
+        );
+        let faulted = JobState::default();
+        faulted.stop_heap();
+        faulted.note_host_fault();
+        assert!(matches!(
+            classify(&faulted, true, 300, MIB16, Ok("x".to_owned())),
+            Err(ExecError::Internal(_))
+        ));
     }
 
     /// A dedicated one-worker executor with a `timeout_ms` limit.
@@ -844,6 +981,7 @@ mod tests {
         assert_eq!(s.stack_bytes, 16 * 1024 * 1024);
         assert_eq!(s.max_patch_depth, 4);
         assert_eq!(s.timeout_ms, 5000);
+        assert_eq!(s.heap_limit_bytes, 64 * 1024 * 1024);
     }
 
     #[test]
@@ -859,6 +997,127 @@ mod tests {
                 "timeout_ms {given}"
             );
         }
+    }
+
+    #[test]
+    fn heap_limit_is_clamped_to_the_minimum() {
+        for (given, want) in [
+            (0, super::super::MIN_HEAP_LIMIT_BYTES),
+            (1, super::super::MIN_HEAP_LIMIT_BYTES),
+            (
+                super::super::MIN_HEAP_LIMIT_BYTES,
+                super::super::MIN_HEAP_LIMIT_BYTES,
+            ),
+            (64 * 1024 * 1024, 64 * 1024 * 1024),
+        ] {
+            let settings = JsSettings {
+                heap_limit_bytes: given,
+                ..JsSettings::default()
+            };
+            assert_eq!(
+                Limits::from_settings(&settings).heap_limit_bytes,
+                want,
+                "heap_limit_bytes {given}"
+            );
+        }
+    }
+
+    #[test]
+    fn heap_limit_stops_an_allocating_script_and_worker_serves_next_job() {
+        let limit = super::super::MIN_HEAP_LIMIT_BYTES;
+        let exec = dedicated_executor(JsSettings {
+            workers: 1,
+            queue_capacity: 4,
+            heap_limit_bytes: limit,
+            ..JsSettings::default()
+        });
+        let store = Store::new();
+        let source = "Deno.core.ops.op_rs3_insert('{\"marker\":\"1\"}'); \
+                      let a = []; while (true) a.push('x'.repeat(1 << 20)); 'never'";
+        let result = block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                exec.execute(store.clone(), "grow".into(), source.into()),
+            )
+            .await
+            .expect("the heap-limited job never answered")
+        });
+        assert_eq!(result, Err(ExecError::HeapLimit { limit_bytes: limit }));
+        assert_eq!(store.get("marker"), Ok("1".to_owned()));
+        assert_eq!(exec_js(&exec, "1+1"), Ok("2".to_owned()));
+    }
+
+    #[test]
+    fn heap_limit_in_a_nested_runtime_stops_the_whole_job() {
+        let limit = super::super::MIN_HEAP_LIMIT_BYTES;
+        let exec = dedicated_executor(JsSettings {
+            workers: 1,
+            queue_capacity: 4,
+            heap_limit_bytes: limit,
+            ..JsSettings::default()
+        });
+        let store = Store::new();
+        store.insert(
+            "inner".into(),
+            "let a = []; while (true) a.push('x'.repeat(1 << 20))".into(),
+        );
+        let source = "try { Deno.core.ops.op_rs3_patch('inner') } catch (e) {} \
+                      Deno.core.ops.op_rs3_insert('{\"after\":\"1\"}'); 'done'";
+        let result = block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                exec.execute(store.clone(), "outer".into(), source.into()),
+            )
+            .await
+            .expect("the heap-limited job never answered")
+        });
+        assert_eq!(result, Err(ExecError::HeapLimit { limit_bytes: limit }));
+        assert!(store.get("after").is_err());
+        assert_eq!(exec_js(&exec, "1+1"), Ok("2".to_owned()));
+    }
+
+    #[test]
+    fn dropping_a_queued_job_future_cancels_it_before_it_runs() {
+        let exec = dedicated(1, 1);
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let exec = exec.clone();
+            std::thread::spawn(move || {
+                block_on(exec.run(move || {
+                    let _ = started_tx.send(());
+                    let _ = gate_rx.recv();
+                    Ok("first".to_owned())
+                }))
+            })
+        };
+        started_rx.recv().expect("first job started");
+        let store = Store::new();
+        let queued_store = store.clone();
+        let queued = {
+            let exec = exec.clone();
+            std::thread::spawn(move || {
+                block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_millis(100),
+                        exec.execute(
+                            queued_store,
+                            "q".into(),
+                            "Deno.core.ops.op_rs3_insert('{\"queued\":\"1\"}'); 'q'".into(),
+                        ),
+                    )
+                    .await
+                })
+            })
+        };
+        assert!(
+            queued.join().expect("queued thread").is_err(),
+            "the queued job answered while the worker was blocked"
+        );
+        gate_tx.send(()).expect("release first job");
+        assert_eq!(first.join().expect("first thread"), Ok("first".to_owned()));
+        assert!(store.get("queued").is_err(), "cancelled queued job ran");
+        assert_eq!(exec_js(&exec, "1+1"), Ok("2".to_owned()));
     }
 
     /// The depth error for `limit` and `chain`.

@@ -141,6 +141,9 @@ async fn run() -> Result<(), String> {
             None => app,
         }
     })
+    // A closed client connection must cancel a pending PATCH job, not wait for
+    // the script to finish; half-closed HTTP/1 connections are not kept alive.
+    .h1_allow_half_closed(false)
     .bind((host.as_str(), port))
     .map_err(|e| format!("cannot bind {host}:{port}: {e}"))?;
     println!("Starting Http server at host address: {host}, with port: {port}!");

@@ -367,9 +367,12 @@ mod tests {
             let seen = ctx.clone();
             let source = source.to_owned();
             let job = Arc::clone(&ctx.job);
-            let r = block_on(test_executor().run_job(job, "test".to_owned(), move || {
-                run_script(ctx, "test", source)
-            }));
+            let r = block_on(test_executor().run_job(
+                job,
+                "test".to_owned(),
+                move || run_script(ctx, "test", source),
+                false,
+            ));
             (r, seen)
         }
     }
