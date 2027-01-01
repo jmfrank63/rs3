@@ -6,6 +6,7 @@
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
+- 🔄 **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (in progress)
 
 ## Phases
 
@@ -211,6 +212,64 @@ behaviour remains unchanged.
   2. Existing v0 routes, seven ops, limits, script goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
+### 🔄 v0.6 M010 Workspace snapshots and backup (In progress)
+
+**Milestone Goal:** rs3 keeps named workspace snapshots as git bundles in its replicated store, so
+a workspace can be backed up, listed, downloaded, deleted and restored by cloning the downloaded
+bundle, on one node and on a cluster.
+
+- [ ] Phase 20: Snapshot storage, commands and Raft image
+- [ ] Phase 21: `/v2/snapshots` HTTP API, validation and limits
+- [ ] Phase 22: Git restore, replication, failover and snapshot catch-up
+- [ ] Phase 23: Documentation and regression checks
+
+#### Phase 20: Snapshot storage, commands and Raft image
+
+**Goal**: Named snapshots are durable rows in replicated tables written through `Command` and carried
+by the Raft state-machine image.
+**Depends on**: Phase 19 (v0.5 archive)
+**Requirements**: [SNAP-01]
+**Success Criteria** (what must be TRUE):
+  1. Snapshot rows hold the name, exact bundle bytes, size and lowercase-hex `blake3` checksum; storing identical bytes is idempotent, different bytes under a name are refused as `snapshot_exists`, and removing a missing snapshot is refused as `not_found`, leaving no write.
+  2. Stores and removes apply atomically on a single node and through Raft in a cluster; the Raft `Image` carries the snapshot tables with a default for older images and `install_snapshot` restores them.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 21: `/v2/snapshots` HTTP API, validation and limits
+
+**Goal**: Clients can upload, list, inspect, download and delete snapshots over `/v2/snapshots` with
+validated names and bundles, a 512 KiB limit and the existing JSON error contract.
+**Depends on**: Phase 20
+**Requirements**: [SNAP-02]
+**Success Criteria** (what must be TRUE):
+  1. `PUT /v2/snapshots/{name}` stores a valid bundle and answers 200 metadata `{name,size,checksum}`; `GET /v2/snapshots` lists metadata sorted by name; `GET /v2/snapshots/{name}` returns metadata; `GET /v2/snapshots/{name}/bundle` returns the exact stored bytes; `DELETE` returns the removed metadata.
+  2. Invalid names, empty/wrong-magic/headerless/truncated bundles and bodies over 524288 bytes answer 422 `invalid_input` and store nothing, a bundle at the limit is accepted, missing snapshots answer 404 `not_found`, a different bundle under an existing name answers 409 `snapshot_exists`, and no database answers 503 `unavailable`.
+  3. Reads pass the read barrier and validation happens before any write or cluster proposal; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 22: Git restore, replication, failover and snapshot catch-up
+
+**Goal**: Snapshots round-trip with real git, survive restarts, replicate through Raft, survive a
+leader kill and reach a node restarted from an empty database.
+**Depends on**: Phase 21
+**Requirements**: [SNAP-03, SNAP-04]
+**Success Criteria** (what must be TRUE):
+  1. A real `git bundle create` upload and download is byte-identical, `git clone` of the downloaded bundle restores the same `HEAD`, file contents and clean status, and snapshots survive a server restart on the same `STORAGE.PATH`.
+  2. On a cluster, an upload through any node is visible and downloadable on every node, `DELETE` removes it everywhere, killing the leader keeps reads and uploads working through survivors, and a node restarted with an empty database catches up from a Raft snapshot image and serves metadata and bytes.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 23: Documentation and regression checks
+
+**Goal**: Docs cover the snapshot API and backup/restore flow, and all existing behaviour remains
+unchanged.
+**Depends on**: Phase 22
+**Requirements**: [DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `Readme.md` documents the snapshot routes, name and bundle rules, the 512 KiB limit, metadata and errors and a `git bundle create` / `curl` / `git clone` backup/restore example; `docs/distributed-design.md` records snapshots as replicated full copies carried by Raft images.
+  2. Existing v0 and `/v2` routes, JS ops/limits, git goals, goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -234,3 +293,7 @@ behaviour remains unchanged.
 | 17. `rs3` JS facade and config aliases/defaults | v0.5 | 0/0 | Complete | 2027-01-01 |
 | 18. Structured request logging and release profile tuning | v0.5 | 0/0 | Complete | 2027-01-01 |
 | 19. Documentation and regression checks | v0.5 | 0/0 | Complete | 2027-01-01 |
+| 20. Snapshot storage, commands and Raft image | v0.6 | 0/0 | Pending | - |
+| 21. `/v2/snapshots` HTTP API, validation and limits | v0.6 | 0/0 | Pending | - |
+| 22. Git restore, replication, failover and snapshot catch-up | v0.6 | 0/0 | Pending | - |
+| 23. Documentation and regression checks | v0.6 | 0/0 | Pending | - |

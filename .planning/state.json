@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.5",
+  "milestone": "v0.6",
   "phases": [
     {
       "number": "1",
@@ -97,6 +97,26 @@
       "number": "19",
       "name": "Documentation and regression checks",
       "status": "complete"
+    },
+    {
+      "number": "20",
+      "name": "Snapshot storage, commands and Raft image",
+      "status": "pending"
+    },
+    {
+      "number": "21",
+      "name": "/v2/snapshots HTTP API, validation and limits",
+      "status": "pending"
+    },
+    {
+      "number": "22",
+      "name": "Git restore, replication, failover and snapshot catch-up",
+      "status": "pending"
+    },
+    {
+      "number": "23",
+      "name": "Documentation and regression checks",
+      "status": "pending"
     }
   ],
   "next": {
@@ -104,5 +124,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-01T17:25:00.000Z"
+  "updated_at": "2027-01-01T20:35:00.000Z"
 }
