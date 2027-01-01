@@ -96,7 +96,6 @@ fn object_path(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
-    use std::sync::Arc;
 
     use actix_web::dev::ServiceResponse;
     use actix_web::{App, http::StatusCode, test as atest};
