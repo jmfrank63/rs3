@@ -148,6 +148,11 @@ pub fn extract(reply: &str) -> Result<Vec<(String, String)>, Reject> {
     }
     let mut out = Vec::new();
     for (name, content) in files {
+        if !crate::git::safe_file_name(name) {
+            return Err(Reject::Violation(format!(
+                "unsafe file name {name:?}: must be relative and must not contain '..' or '.git'"
+            )));
+        }
         let Some(content) = content.as_str() else {
             return Err(Reject::Malformed(format!(
                 "contract.files.{name} must be a string"
@@ -290,6 +295,18 @@ pub struct Loop {
 }
 
 impl Loop {
+    /// The task the goal was started with.
+    pub fn task(&self) -> &str {
+        &self.task
+    }
+
+    /// The files of the last iteration, which are the passing files on success.
+    pub fn final_files(&self) -> &[(String, String)] {
+        self.iterations
+            .last()
+            .map_or(&[], |iteration| iteration.files.as_slice())
+    }
+
     fn last(&mut self) -> &mut Iteration {
         self.iterations.last_mut().unwrap_or(&mut self.stray)
     }

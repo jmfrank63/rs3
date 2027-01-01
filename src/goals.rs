@@ -15,6 +15,7 @@ use std::time::Duration;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
 use crate::code;
+use crate::git;
 use crate::journal::ThinkingState;
 use crate::journal::{
     Journal, JournalError, Record, ScriptFailure, dump_table, rows_in, seal_in, storage,
@@ -807,7 +808,25 @@ impl Goals {
         };
         let progress = records.len() > 1;
         let cancelled = matches!(records.last(), Some(Record::Cancelled));
-        let code = code::view(&records, &|t| self.decode_reply(t));
+        let code = code::view(&records, &|t| self.decode_reply(t)).map(|mut view| {
+            let committed = records.iter().rev().find_map(|record| match record {
+                Record::CommitResult { repository, commit } => {
+                    Some((repository.clone(), commit.clone()))
+                }
+                _ => None,
+            });
+            if let Some(fields) = view.as_object_mut() {
+                let (commit, repository) = match committed {
+                    Some((repository, commit)) => {
+                        (commit.into(), format!("/git/{repository}").into())
+                    }
+                    None => (serde_json::Value::Null, serde_json::Value::Null),
+                };
+                fields.insert("commit".into(), commit);
+                fields.insert("repository".into(), repository);
+            }
+            view
+        });
         let (status, error, output, reason) = match records.last() {
             Some(Record::CodeEnd { .. }) => ("done", None, None, None),
             _ if code.is_some() => {
@@ -918,6 +937,9 @@ impl Goals {
     ) -> Result<bool, JournalError> {
         let state = code::fold(records, &|t| self.decode_reply(t))
             .ok_or_else(|| JournalError::Storage("not a code goal".into()))?;
+        if state.next == code::Next::End(code::Outcome::Success) {
+            return self.commit_code_success(goal, fence, records, &state);
+        }
         let modelled = match self.0.engine.get() {
             Some(Engine::Replay { replies, .. }) => state.step(replies, BATCH as usize),
             Some(Engine::Candle(candle)) => {
@@ -952,6 +974,98 @@ impl Goals {
         let more = self.commit_records(goal.id, fence, records.len() as u64, next)?;
         self.0.generated.fetch_add(count, Ordering::Relaxed);
         Ok(more)
+    }
+
+    /// The commit records of a passing coding goal: intent, idempotent repository action, result
+    /// and the end, each after the one before it is committed.
+    fn commit_code_success(
+        &self,
+        goal: &Goal,
+        fence: &Fence,
+        records: &[Record],
+        state: &code::Loop,
+    ) -> Result<bool, JournalError> {
+        let seq = records.len() as u64;
+        if matches!(records.last(), Some(Record::CodeEnd { .. })) {
+            return Ok(true);
+        }
+        if records
+            .iter()
+            .any(|record| matches!(record, Record::CommitResult { .. }))
+        {
+            return self.commit_records(
+                goal.id,
+                fence,
+                seq,
+                vec![Record::CodeEnd {
+                    outcome: "success".into(),
+                }],
+            );
+        }
+        let intent = records.iter().find_map(|record| match record {
+            Record::CommitIntent {
+                repository,
+                commit,
+                files,
+            } => Some((repository, commit, files)),
+            _ => None,
+        });
+        let (repository, commit, files) = match intent {
+            Some((repository, commit, files)) => {
+                (repository.clone(), commit.clone(), files.clone())
+            }
+            None => {
+                let files = state.final_files().to_vec();
+                let plan =
+                    git::build(goal.id, state.task(), &files).map_err(JournalError::Storage)?;
+                let record = Record::CommitIntent {
+                    repository: plan.repository,
+                    commit: plan.commit,
+                    files,
+                };
+                return self.commit_records(goal.id, fence, seq, vec![record]);
+            }
+        };
+        let plan = git::build(goal.id, state.task(), &files).map_err(JournalError::Storage)?;
+        if plan.repository != repository || plan.commit != commit {
+            return Err(JournalError::Storage("commit_conflict".into()));
+        }
+        self.write_repo(&repository, &commit, &plan.objects)?;
+        let mut more = vec![Record::CommitResult { repository, commit }];
+        more.push(Record::CodeEnd {
+            outcome: "success".into(),
+        });
+        self.commit_records(goal.id, fence, seq, more)
+    }
+
+    /// Carry out the idempotent repository action, directly or through Raft.
+    fn write_repo(
+        &self,
+        repository: &str,
+        commit: &str,
+        objects: &[(String, Vec<u8>)],
+    ) -> Result<(), JournalError> {
+        if self.0.me.is_some() {
+            return match self.propose(Command::CommitRepo {
+                repository: repository.to_owned(),
+                commit: commit.to_owned(),
+                objects: objects.to_vec(),
+            })? {
+                Response::RepoCommitted => Ok(()),
+                Response::Refused(code) if code == "commit_conflict" => {
+                    Err(JournalError::Storage("commit_conflict".into()))
+                }
+                Response::Refused(code) => Err(JournalError::Unavailable(code)),
+                other => Err(JournalError::Storage(format!(
+                    "unexpected answer: {other:?}"
+                ))),
+            };
+        }
+        let txn = self.0.db.begin_write().map_err(storage)?;
+        match git::write_in(&txn, repository, commit, objects)? {
+            git::Written::Ok => txn.commit().map_err(storage),
+            git::Written::Conflict => Err(JournalError::Storage("commit_conflict".into())),
+        }
     }
 
     /// The records of a coding goal's next model step on the candle engine: a model call with its

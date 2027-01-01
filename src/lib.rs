@@ -6,6 +6,7 @@ pub mod acp;
 pub mod checker;
 pub mod code;
 pub mod config;
+pub mod git;
 pub mod goals;
 pub mod http;
 pub mod journal;

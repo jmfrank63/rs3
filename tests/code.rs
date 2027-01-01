@@ -23,6 +23,10 @@ mod tests {
         json!({"explanation": "x", "files": {"a.ts": source}}).to_string()
     }
 
+    fn reply_named(name: &str, source: &str) -> String {
+        json!({"explanation": "x", "files": {name: source}}).to_string()
+    }
+
     fn start(dir: &TempDir, name: &str, replies: &[String]) -> Server {
         let file = dir.0.join(name);
         std::fs::write(&file, serde_json::to_string(replies).unwrap()).unwrap();
@@ -696,5 +700,91 @@ mod tests {
         body["budget"] = json!(4096);
         let (status, text) = server.request_status("POST", "/goals", &body.to_string());
         assert_eq!(status, 201, "{text}");
+    }
+
+    #[test]
+    fn a_passing_coding_goal_reports_a_commit_and_repository() {
+        let dir = TempDir::new("code-commit-fields");
+        let server = start(&dir, "r.json", &[reply(PASSING)]);
+        let id = create(&server, &code("write add", 2));
+        let goal = finished(&server, id);
+        assert_eq!(goal["outcome"], "success", "{goal}");
+        let commit = text(&goal["commit"]);
+        assert_eq!(commit.len(), 40, "{commit}");
+        assert!(
+            commit
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "{commit}"
+        );
+        assert_eq!(goal["repository"], format!("/git/goal-{id}"));
+        assert_eq!(goal["iterations"][0]["files"]["a.ts"], PASSING);
+    }
+
+    #[test]
+    fn a_goal_without_success_has_no_commit_or_repository() {
+        let dir = TempDir::new("code-commit-max");
+        let server = start(&dir, "r.json", &[reply(FAILING_TEST)]);
+        let goal = finished(&server, create(&server, &code("add", 1)));
+        assert_eq!(goal["outcome"], "max_iterations", "{goal}");
+        assert_eq!(goal["commit"], Value::Null, "{goal}");
+        assert_eq!(goal["repository"], Value::Null, "{goal}");
+
+        let dir = TempDir::new("code-commit-malformed");
+        let server = start(
+            &dir,
+            "r.json",
+            &["not json".to_owned(), "not json".to_owned()],
+        );
+        let goal = finished(&server, create(&server, &code("add", 1)));
+        assert_eq!(goal["outcome"], "llm_malformed", "{goal}");
+        assert_eq!(goal["commit"], Value::Null, "{goal}");
+        assert_eq!(goal["repository"], Value::Null, "{goal}");
+
+        let dir = TempDir::new("code-commit-cancel");
+        let file = dir.0.join("r.json");
+        std::fs::write(&file, serde_json::to_string(&[reply(PASSING)]).unwrap()).unwrap();
+        let server = start_env(&dir, &file, &[("MODEL.TOKENS_PER_SECOND", "1")]);
+        let id = create(&server, &code("say hi", 1));
+        let (status, body) = server.request_status("DELETE", &format!("/goals/{id}"), "");
+        assert_eq!(status, 200, "{body}");
+        let cancelled: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(cancelled["status"], "cancelled", "{cancelled}");
+        assert_eq!(cancelled["commit"], Value::Null, "{cancelled}");
+        assert_eq!(cancelled["repository"], Value::Null, "{cancelled}");
+    }
+
+    #[test]
+    fn the_same_goal_on_two_fresh_nodes_commits_identically() {
+        let run = |name: &str| {
+            let dir = TempDir::new(name);
+            let server = start(&dir, "r.json", &[reply(TYPE_ERROR), reply(PASSING)]);
+            let id = create(&server, &code("write add", 3));
+            let goal = finished(&server, id);
+            (id, text(&goal["commit"]), text(&goal["repository"]))
+        };
+        assert_eq!(run("code-commit-det-a"), run("code-commit-det-b"));
+    }
+
+    #[test]
+    fn an_unsafe_file_name_is_fed_back_and_the_safe_reply_commits() {
+        let dir = TempDir::new("code-commit-unsafe");
+        let server = start(
+            &dir,
+            "r.json",
+            &[reply_named("../x.ts", PASSING), reply(PASSING)],
+        );
+        let id = create(&server, &code("write add", 2));
+        let goal = finished(&server, id);
+        assert_eq!(goal["outcome"], "success", "{goal}");
+        let iterations = goal["iterations"].as_array().unwrap();
+        assert_eq!(iterations.len(), 2, "{goal}");
+        assert_eq!(iterations[0]["files"], json!({}), "{goal}");
+        assert!(
+            text(&iterations[0]["feedback"]).contains("unsafe file name"),
+            "{goal}"
+        );
+        assert_eq!(iterations[1]["files"]["a.ts"], PASSING);
+        assert!(goal["commit"].is_string(), "{goal}");
     }
 }

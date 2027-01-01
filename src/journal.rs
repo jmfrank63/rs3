@@ -123,6 +123,14 @@ pub enum Record {
     },
     /// What the sandbox saw when it ran the emitted JavaScript.
     Run(RunOutput),
+    /// The commit intent of a passing coding goal: the repository, intended commit and its files.
+    CommitIntent {
+        repository: String,
+        commit: String,
+        files: Vec<(String, String)>,
+    },
+    /// The repository action succeeded; this commit id is now served.
+    CommitResult { repository: String, commit: String },
     /// The coding loop is finished. Nothing can be appended after this record.
     CodeEnd { outcome: String },
 }
