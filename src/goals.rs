@@ -27,6 +27,7 @@ use crate::lease::{self, Fence};
 use crate::model::{Candle, Engine, FakeModel, Generation, Model, TEMPERATURE, TOP_P, final_text};
 use crate::raft::{Node, seal as sealing};
 use crate::sessions::{self, SESSIONS, Turn, TurnOutcome};
+use crate::snapshots;
 use crate::store::{Command, GoalEvent, Response, Store};
 use crate::{checker, sandbox};
 
@@ -315,6 +316,26 @@ pub enum Holds {
 /// Shared handle to the goals of one database.
 #[derive(Clone)]
 pub struct Goals(Arc<Inner>);
+
+fn snapshot_put_answer(answer: Response) -> Result<snapshots::PutOutcome, JournalError> {
+    match answer {
+        Response::SnapshotStored(meta) => Ok(snapshots::PutOutcome::Stored(meta)),
+        Response::Refused(code) if code == "snapshot_exists" => Ok(snapshots::PutOutcome::Conflict),
+        other => Err(JournalError::Storage(format!(
+            "unexpected answer: {other:?}"
+        ))),
+    }
+}
+
+fn snapshot_remove_answer(answer: Response) -> Result<snapshots::RemoveOutcome, JournalError> {
+    match answer {
+        Response::SnapshotRemoved(meta) => Ok(snapshots::RemoveOutcome::Removed(meta)),
+        Response::Refused(code) if code == "not_found" => Ok(snapshots::RemoveOutcome::Missing),
+        other => Err(JournalError::Storage(format!(
+            "unexpected answer: {other:?}"
+        ))),
+    }
+}
 
 impl Goals {
     /// Use `db` for goals, queueing every goal that has not ended. A goal whose
@@ -893,6 +914,94 @@ impl Goals {
     /// The compressed loose object `id` of `repository`, or `None` when absent.
     pub fn git_object(&self, repository: &str, id: &str) -> Result<Option<Vec<u8>>, JournalError> {
         git::object(&self.0.db, repository, id)
+    }
+
+    /// Store snapshot `name` with the validated `bundle`: identical bytes are idempotent and
+    /// different bytes under an existing name are a conflict.
+    pub fn snapshot_put(
+        &self,
+        name: &str,
+        bundle: &[u8],
+    ) -> Result<snapshots::PutOutcome, JournalError> {
+        if self.0.me.is_some() {
+            return self.cluster_snapshot_put(name, bundle);
+        }
+        self.local_snapshot_put(name, bundle)
+    }
+
+    fn cluster_snapshot_put(
+        &self,
+        name: &str,
+        bundle: &[u8],
+    ) -> Result<snapshots::PutOutcome, JournalError> {
+        let encoded = snapshots::encode_bundle(bundle);
+        let answer = self.propose(Command::PutSnapshot {
+            name: name.to_owned(),
+            bundle: encoded,
+        })?;
+        snapshot_put_answer(answer)
+    }
+
+    fn local_snapshot_put(
+        &self,
+        name: &str,
+        bundle: &[u8],
+    ) -> Result<snapshots::PutOutcome, JournalError> {
+        let txn = self.0.db.begin_write().map_err(storage)?;
+        match snapshots::put_in(&txn, name, bundle)? {
+            snapshots::PutOutcome::Stored(meta) => {
+                txn.commit().map_err(storage)?;
+                Ok(snapshots::PutOutcome::Stored(meta))
+            }
+            snapshots::PutOutcome::Conflict => Ok(snapshots::PutOutcome::Conflict),
+        }
+    }
+
+    /// Remove snapshot `name`.
+    pub fn snapshot_remove(&self, name: &str) -> Result<snapshots::RemoveOutcome, JournalError> {
+        if self.0.me.is_some() {
+            return self.cluster_snapshot_remove(name);
+        }
+        self.local_snapshot_remove(name)
+    }
+
+    fn cluster_snapshot_remove(
+        &self,
+        name: &str,
+    ) -> Result<snapshots::RemoveOutcome, JournalError> {
+        let answer = self.propose(Command::RemoveSnapshot {
+            name: name.to_owned(),
+        })?;
+        snapshot_remove_answer(answer)
+    }
+
+    fn local_snapshot_remove(&self, name: &str) -> Result<snapshots::RemoveOutcome, JournalError> {
+        let txn = self.0.db.begin_write().map_err(storage)?;
+        match snapshots::remove_in(&txn, name)? {
+            Some(meta) => {
+                txn.commit().map_err(storage)?;
+                Ok(snapshots::RemoveOutcome::Removed(meta))
+            }
+            None => Ok(snapshots::RemoveOutcome::Missing),
+        }
+    }
+
+    /// Metadata of snapshot `name`, or `None` when absent.
+    pub fn snapshot_meta(
+        &self,
+        name: &str,
+    ) -> Result<Option<snapshots::SnapshotMeta>, JournalError> {
+        snapshots::meta(&self.0.db, name)
+    }
+
+    /// Bundle bytes of snapshot `name`, or `None` when absent.
+    pub fn snapshot_bundle(&self, name: &str) -> Result<Option<Vec<u8>>, JournalError> {
+        snapshots::bundle(&self.0.db, name)
+    }
+
+    /// Every snapshot's metadata, sorted by name.
+    pub fn snapshot_list(&self) -> Result<Vec<snapshots::SnapshotMeta>, JournalError> {
+        snapshots::list(&self.0.db)
     }
 
     /// The text of a generation's committed tokens, or `None` when this node lacks its model.
@@ -3109,5 +3218,32 @@ mod tests {
         );
         assert_eq!(goals.records(id).unwrap().len(), 1);
         assert_eq!(goals.next_goal(), None);
+    }
+
+    #[test]
+    fn snapshot_answer_helpers_map_success_refusal_and_unexpected_answers() {
+        let meta = snapshots::SnapshotMeta {
+            name: "work".into(),
+            size: 3,
+            checksum: "abc".into(),
+        };
+        assert_eq!(
+            snapshot_put_answer(Response::SnapshotStored(meta.clone())),
+            Ok(snapshots::PutOutcome::Stored(meta.clone()))
+        );
+        assert_eq!(
+            snapshot_put_answer(Response::Refused("snapshot_exists".into())),
+            Ok(snapshots::PutOutcome::Conflict)
+        );
+        assert!(snapshot_put_answer(Response::Refused("other".into())).is_err());
+        assert_eq!(
+            snapshot_remove_answer(Response::SnapshotRemoved(meta.clone())),
+            Ok(snapshots::RemoveOutcome::Removed(meta))
+        );
+        assert_eq!(
+            snapshot_remove_answer(Response::Refused("not_found".into())),
+            Ok(snapshots::RemoveOutcome::Missing)
+        );
+        assert!(snapshot_remove_answer(Response::Refused("other".into())).is_err());
     }
 }

@@ -34,6 +34,16 @@ failure after that finishes. The shrink happens once two nodes have been silent 
 (default 600). It is suspicion-based, because no timeout tells slow from dead, and permanent in this version: a
 node that was only unreachable cannot rejoin, and the cluster stays at 3 members with one tolerated failure.
 
+## Workspace snapshots
+
+A workspace snapshot is a named git bundle stored in the replicated state machine. `Command::PutSnapshot` and
+`Command::RemoveSnapshot` write the snapshot metadata and exact bundle bytes in one redb transaction; the rows travel
+in Raft log entries and in the state-machine snapshot image, so every node holds a full copy. They are not
+Reed-Solomon fragments: a leader kill keeps them readable through the survivors, and a node that catches up from a
+Raft snapshot receives them with the rest of the state. Clients upload with `PUT /v2/snapshots/{name}` and restore
+by downloading `/bundle` and running `git clone`. Names, the bundle header and the 512 KiB limit are validated
+before a command is proposed.
+
 ## Request deadline and no quorum
 
 Every clustered write and read barrier runs under one deadline of about 3 s (`REQUEST_DEADLINE`, D024). Inside

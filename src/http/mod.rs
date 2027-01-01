@@ -11,6 +11,7 @@ pub mod kv;
 pub mod log;
 pub mod raft;
 pub mod sessions;
+pub mod snapshots;
 pub mod v2;
 
 /// Build the app configuration for one shared `AppState`.
@@ -27,6 +28,7 @@ pub fn configure(state: AppState) -> impl Fn(&mut web::ServiceConfig) + Clone + 
             .service(patch_key)
             .configure(kv::configure)
             .configure(v2::configure)
+            .configure(snapshots::configure)
             .configure(git::configure)
             .configure(goals::configure)
             .configure(sessions::configure);

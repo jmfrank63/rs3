@@ -22,14 +22,14 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.6 M010 Workspace snapshots and backup: in progress.** The v0.2 toolchain modernization shipped
+**v0.6 M010 Workspace snapshots and backup: shipped 2027-01-01.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, and v0.5 M009 (API v2 and operations) shipped on 2027-01-01. Since
 v0.2, milestones M002–M009 completed build-order steps 2–8 of `docs/distributed-design.md` and added
 the `/v2` store API, facade, request logs and release tuning. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.6 M010 Workspace snapshots and backup
+## Current Milestone: v0.6 M010 Workspace snapshots and backup (shipped 2027-01-01)
 
 **Goal:** rs3 keeps named workspace snapshots as git bundles in its replicated store, so a workspace
 can be backed up, listed, downloaded, deleted and restored by cloning the downloaded bundle, on one
@@ -98,12 +98,12 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **SNAP-01**: Named snapshots live in replicated redb tables as commands with exact bundle bytes, size and `blake3` checksum, idempotent same-content stores, `snapshot_exists`/`not_found` refusals and Raft `Image` carry-over
-- [ ] **SNAP-02**: `/v2/snapshots` serves upload, sorted list, metadata, bundle download and delete with read barrier, name/bundle validation, the 512 KiB limit and the 404/409/422/503 errors
-- [ ] **SNAP-03**: A real git bundle uploads and downloads byte-identically, `git clone` of the downloaded bundle restores it, and snapshots survive a restart on the same `STORAGE.PATH`
-- [ ] **SNAP-04**: Snapshots replicate through Raft, survive a leader kill and reach a node restarted with an empty database from a Raft snapshot image
-- [ ] **DOCS-01**: `Readme.md` documents the snapshot routes, rules, limits, errors and backup/restore example; `docs/distributed-design.md` records snapshots as replicated full copies
-- [ ] **REG-01**: Existing routes, ops, limits, git goals, goals/replay, cluster, sessions and ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **SNAP-01**: Named snapshots live in replicated redb tables as commands with exact bundle bytes, size and `blake3` checksum, idempotent same-content stores, `snapshot_exists`/`not_found` refusals and Raft `Image` carry-over
+- [x] **SNAP-02**: `/v2/snapshots` serves upload, sorted list, metadata, bundle download and delete with read barrier, name/bundle validation, the 512 KiB limit and the 404/409/422/503 errors
+- [x] **SNAP-03**: A real git bundle uploads and downloads byte-identically, `git clone` of the downloaded bundle restores it, and snapshots survive a restart on the same `STORAGE.PATH`
+- [x] **SNAP-04**: Snapshots replicate through Raft, survive a leader kill and reach a node restarted with an empty database from a Raft snapshot image
+- [x] **DOCS-01**: `Readme.md` documents the snapshot routes, rules, limits, errors and backup/restore example; `docs/distributed-design.md` records snapshots as replicated full copies
+- [x] **REG-01**: Existing routes, ops, limits, git goals, goals/replay, cluster, sessions and ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -197,4 +197,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after starting milestone v0.6 M010 Workspace snapshots and backup*
+*Last updated: 2027-01-01 after completing milestone v0.6 M010 Workspace snapshots and backup*

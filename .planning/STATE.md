@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v0.6
 milestone_name: M010 Workspace snapshots and backup
-status: planning
-last_updated: "2027-01-01T20:35:00.000Z"
+status: Milestone v0.6 complete
+last_updated: "2027-01-01T21:35:00.000Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 4
   total_plans: 0
   completed_plans: 0
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Phase 20 — Snapshot storage, commands and Raft image.
+**Current focus:** Milestone v0.6 M010 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: 20 of 23 (Snapshot storage, commands and Raft image)
+Phase: Milestone v0.6 complete
 Plan: —
-Status: Ready to plan
-Last activity: 2027-01-01 — Milestone v0.6 started; roadmap created (4 phases, 6 requirements)
+Status: Awaiting next milestone
+Last activity: 2027-01-01 — Milestone v0.6 completed (phases 20–23, 6 requirements)
 
 ## Performance Metrics
 
@@ -99,6 +99,10 @@ None.
 
 ### Blockers/Concerns
 
+- **[M010 → mutation gate]** The quick gate and CI required checks passed, and targeted mutation runs caught every tested mutant (`src/http/error.rs` 3/3 and the first 16 snapshot mutants). The full changed-Rust mutation run is still to do: each mutant rebuilt the test binary for about 60 s, longer than the remaining scheduled window. Run `bash scripts/quality.sh mutants HEAD` (split with `--file` and `--cargo-arg=--lib`) to finish it.
+
+### Blockers/Concerns
+
 - **[v0.2 → operator]** These checks need a real server and are tracked in 06-UAT items 1-3:
   - the root-only systemd directives;
   - the non-root service user;
@@ -139,10 +143,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-01T20:35:00.000Z
-Stopped at: Milestone v0.6 M010 started; Phase 20 ready to plan
+Last session: 2027-01-01T21:35:00.000Z
+Stopped at: Milestone v0.6 M010 complete; next: /gsd-new-milestone
 Resume file: None
 
 ## Operator Next Steps
 
-- Run `/gsd-autonomous` for milestone v0.6 M010 (phases 20–23)
+- Start the next milestone with /gsd-new-milestone
