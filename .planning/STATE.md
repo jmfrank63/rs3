@@ -99,6 +99,10 @@ None.
 
 ### Blockers/Concerns
 
+- **[M010 → mutation gate]** The quick gate and CI required checks passed, and targeted mutation runs caught every tested mutant (`src/http/error.rs` 3/3 and the first 16 snapshot mutants). The full changed-Rust mutation run is still to do: each mutant rebuilt the test binary for about 60 s, longer than the remaining scheduled window. Run `bash scripts/quality.sh mutants HEAD` (split with `--file` and `--cargo-arg=--lib`) to finish it.
+
+### Blockers/Concerns
+
 - **[v0.2 → operator]** These checks need a real server and are tracked in 06-UAT items 1-3:
   - the root-only systemd directives;
   - the non-root service user;

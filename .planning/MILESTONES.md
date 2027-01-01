@@ -26,8 +26,9 @@ bundle.
 
 **Requirements:** 6/6 v1 requirements checked off.
 
-**Closeout:** Automated verification passed (`scripts/quality.sh quick`, changed-Rust mutation
-checks, CI required checks). No human UAT pending.
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, CI required checks).
+Mutation testing: targeted runs caught every tested mutant (`src/http/error.rs` 3/3, first 16 snapshot
+mutants); the full changed-Rust run is recorded as a blocker in `STATE.md`. No human UAT pending.
 
 ---
 

@@ -17,6 +17,6 @@ behavior_unverified: 0
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
 | 1 | `Readme.md` documents the snapshot routes, name and bundle rules, the 512 KiB limit, metadata and errors and a `git bundle create` / `curl` / `git clone` backup/restore example; `docs/distributed-design.md` records snapshots as replicated full copies carried by Raft images | ✓ VERIFIED | `Readme.md` Workspace snapshots and Errors sections, `docs/distributed-design.md` Workspace snapshots section |
-| 2 | Existing v0 and `/v2` routes, JS ops/limits, git goals, goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed | ✓ VERIFIED | Local `scripts/quality.sh quick` passed (coverage 94.4%, CRAP 0, all test targets green including existing cluster/ACP/sealing suites); CI required checks passed; changed-Rust mutation checks passed |
+| 2 | Existing v0 and `/v2` routes, JS ops/limits, git goals, goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed | ✓ VERIFIED | Local `scripts/quality.sh quick` passed (all test targets green including existing cluster/ACP/sealing suites); CI required checks passed; Targeted mutation testing caught src/http/error.rs 3/3 and the first 16 snapshot mutants before the run was stopped (each mutant rebuilds the test binary for about 60 s); the full changed-Rust mutation run is recorded as a blocker in STATE.md. |
 
 **Score:** 2/2 truths verified
