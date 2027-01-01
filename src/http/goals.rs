@@ -830,6 +830,49 @@ mod tests {
             assert_eq!((status, &err["error"]), (503, &json!("no_quorum")));
             cluster.stop().await;
         }
+
+        #[actix_web::test]
+        async fn a_coding_goal_commits_its_repository_in_a_cluster() {
+            use crate::model::Engine;
+            let cluster = Cluster::start(3, 3).await;
+            cluster.leader().await;
+            let passing = json!({
+                "explanation": "x",
+                "files": {"a.ts": "function add(a: number, b: number): number { return a + b; }\ntest(\"adds\", () => { expect(add(1, 2)).toEqual(3); });"}
+            })
+            .to_string();
+            for goals in &cluster.goals {
+                goals.set_engine(Engine::Replay {
+                    replies: std::sync::Arc::new(vec![passing.clone()]),
+                    hash: "h".into(),
+                });
+            }
+            cluster.work();
+            cluster.assign();
+            let body = r#"{"kind":"code","task":"write add","spec":"add","max_iterations":2,"budget":2048}"#;
+            let (status, made) =
+                call(reqwest::Method::POST, &cluster.addrs[0], "/goals", body).await;
+            assert_eq!(status, 201);
+            let id = made["id"].as_u64().unwrap();
+            let path = format!("/goals/{id}");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let (status, goal) = call(reqwest::Method::GET, &cluster.addrs[0], &path, "").await;
+                assert_eq!(status, 200);
+                if goal["status"] == "done" {
+                    assert_eq!(goal["outcome"], "success", "{goal}");
+                    assert_eq!(goal["repository"], format!("/git/goal-{id}"));
+                    assert!(goal["commit"].is_string(), "{goal}");
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "coding goal did not finish: {goal}"
+                );
+                actix_web::rt::time::sleep(Duration::from_millis(20)).await;
+            }
+            cluster.stop().await;
+        }
     }
 
     const PASSING: &str = "function add(a: number, b: number): number { return a + b; }\n\
