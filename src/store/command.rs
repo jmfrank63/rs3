@@ -89,6 +89,12 @@ pub enum Command {
         len: usize,
         checksums: Vec<[u8; 32]>,
     },
+    /// Write a repository's objects and set its ref idempotently to `commit`.
+    CommitRepo {
+        repository: String,
+        commit: String,
+        objects: Vec<(String, Vec<u8>)>,
+    },
 }
 
 /// What a `Command` answered.
@@ -116,6 +122,7 @@ pub enum Response {
     Missing,
     Sealed,
     Confirmed,
+    RepoCommitted,
     /// The fence was taken over; nothing was written.
     Fenced {
         task: u64,
@@ -279,6 +286,19 @@ pub(crate) fn apply_in(
         } => confirm_in(journal_of, txn, *stream, *node, *pending)
             .or_else(refusal)
             .map(|answer| (answer, None)),
+        Command::CommitRepo {
+            repository,
+            commit,
+            objects,
+        } => crate::git::write_in(txn, repository, commit, objects)
+            .map(|written| {
+                let answer = match written {
+                    crate::git::Written::Ok => Response::RepoCommitted,
+                    crate::git::Written::Conflict => Response::Refused("commit_conflict".into()),
+                };
+                (answer, None)
+            })
+            .map_err(journal),
         Command::ScriptOp {
             task,
             token,
