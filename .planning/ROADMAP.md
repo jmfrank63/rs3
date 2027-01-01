@@ -5,6 +5,7 @@
 - ✅ **v0.2 rs3 toolchain modernization**: Phases 1-6 (shipped 2026-10-21, override closeout with human UAT pending for phases 2 and 6). Archive: [milestones/v0.2-ROADMAP.md](milestones/v0.2-ROADMAP.md)
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
+- 🔄 **v0.5 M009 API v2 and operations**: Phases 16-19 (in progress)
 
 ## Phases
 
@@ -152,6 +153,64 @@ unchanged.
   3. Existing JS ops/limits, script goals and replay, cluster and ACP tests pass, and `scripts/quality.sh quick` passes.
 **Plans**: TBD
 
+### 🔄 v0.5 M009 API v2 and operations (In progress)
+
+**Milestone Goal:** rs3 gets a clean `/v2` store API with plain JSON responses, Promise/async PATCH
+results and an `rs3` JavaScript facade, plus structured JSON request logs, safe host/port defaults
+with `SERVER__HOST`/`SERVER__PORT` aliases and a tuned release profile.
+
+- [ ] Phase 16: Versioned `/v2` API and Promise/async PATCH results
+- [ ] Phase 17: `rs3` JS facade and config aliases/defaults
+- [ ] Phase 18: Structured request logging and release profile tuning
+- [ ] Phase 19: Documentation and regression checks
+
+#### Phase 16: Versioned `/v2` API and Promise/async PATCH results
+
+**Goal**: Clients can use a `/v2` store API that returns plain JSON containers, and PATCH awaits a
+returned Promise or `async` result under the existing job limits.
+**Depends on**: Phase 15 (v0.4 archive)
+**Requirements**: [APIV-01, APIV-02]
+**Success Criteria** (what must be TRUE):
+  1. `POST /v2/insert`, `GET /v2/list`, `GET`/`DELETE`/`PATCH /v2/key/{key}`, `GET /v2/` and `GET /v2/ip` return the documented JSON objects/arrays with legacy validation, errors, read barrier and cluster write path; legacy route bodies stay byte-identical.
+  2. A PATCH returning `Promise.resolve(..)`, an `async` function or a promise chain resolves and stringifies its value in legacy and `/v2` routes; a `.then` op write happens once and replays for script goals.
+  3. A rejected promise and a never-settling promise answer 422 `js_error` promptly; timeout, heap limit, depth limit, host fault and disconnect cancellation still win with the existing precedence; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 17: `rs3` JS facade and config aliases/defaults
+
+**Goal**: Scripts get a global `rs3` facade over the five store ops, and operators can use
+`SERVER__HOST`/`SERVER__PORT` aliases and rely on loopback defaults.
+**Depends on**: Phase 16
+**Requirements**: [APIV-03, OPS-02]
+**Success Criteria** (what must be TRUE):
+  1. `rs3.get`, `rs3.delete`, `rs3.patch`, `rs3.list` and `rs3.insert` work in top-level, nested, logged and unlogged runtimes with the same errors, quiet-stop empty results and replay/depth/logging behaviour as the ops; `Deno.core.ops.op_rs3_*` stays available.
+  2. `SERVER__HOST` and `SERVER__PORT` (case-insensitive) configure the server, dotenv and environment precedence still work, host/port default to `127.0.0.1:5000` when omitted, single-underscore `SERVER_HOST`/`SERVER_PORT` remain invalid, and invalid values or malformed dotenv remain errors.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 18: Structured request logging and release profile tuning
+
+**Goal**: Every HTTP request writes one structured JSON log line to stderr, and the release profile
+uses thin LTO and strips symbols.
+**Depends on**: Phase 17
+**Requirements**: [OPS-01, OPS-04]
+**Success Criteria** (what must be TRUE):
+  1. A real server binary logs one parseable JSON line per request with `ts_ms`, `level`, `event`, `method`, `path`, `status` and `duration_ms` for v0, v2, goals, sessions, git and Raft routes; no bodies, headers or query strings appear; stdout stays banner-only and ACP stdout stays protocol-only.
+  2. Concurrent requests produce intact JSON lines, and existing error lines on stderr still appear.
+  3. `Cargo.toml` sets `lto = "thin"` and `strip = true`, `Cargo.lock` is unchanged, the release build with `--locked` and `scripts/ci-smoke.sh` pass.
+**Plans**: TBD
+
+#### Phase 19: Documentation and regression checks
+
+**Goal**: Docs cover the new API, facade, config, logs and release profile, and all existing
+behaviour remains unchanged.
+**Depends on**: Phase 18
+**Requirements**: [DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `Readme.md` documents `/v2`, the `rs3` facade, Promise results, `SERVER__HOST`/`SERVER__PORT` and defaults, the JSON request log line and the release profile; `docs/js-ops.md` documents the facade, Promise resolution and updated PATCH results and removes the stale "Promises are not awaited" statement.
+  2. Existing v0 routes, seven ops, limits, script goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -171,3 +230,7 @@ unchanged.
 | 13. Client-disconnect cancellation of PATCH jobs | v0.4 | 0/0 | Complete | 2027-01-01 |
 | 14. Fail-fast bounded queue and `js_busy` | v0.4 | 0/0 | Complete | 2027-01-01 |
 | 15. Docs, release smoke and regression checks | v0.4 | 0/0 | Complete | 2027-01-01 |
+| 16. Versioned `/v2` API and Promise/async PATCH results | v0.5 | 0/0 | Pending | - |
+| 17. `rs3` JS facade and config aliases/defaults | v0.5 | 0/0 | Pending | - |
+| 18. Structured request logging and release profile tuning | v0.5 | 0/0 | Pending | - |
+| 19. Documentation and regression checks | v0.5 | 0/0 | Pending | - |

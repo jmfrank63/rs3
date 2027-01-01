@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.4
-milestone_name: M008 JS runtime hardening
-status: Milestone v0.4 complete
-last_updated: "2027-01-01T12:29:04.763Z"
+milestone: v0.5
+milestone_name: M009 API v2 and operations
+status: planning
+last_updated: "2027-01-01T16:31:00.000Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 4
-  completed_phases: 4
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.4 M008 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Phase 16 — Versioned `/v2` API and Promise/async PATCH results.
 
 ## Current Position
 
-Phase: Milestone v0.4 complete
+Phase: 16 of 19 (Versioned `/v2` API and Promise/async PATCH results)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-01 — Milestone v0.4 completed (phases 12–15, 6 requirements)
+Status: Ready to plan
+Last activity: 2027-01-01 — Milestone v0.5 started; roadmap created (4 phases, 8 requirements)
 
 ## Performance Metrics
 
@@ -86,6 +86,9 @@ Decisions carried into the next milestone:
   and journaled commit intent/result records with an idempotent `Command::CommitRepo`.
 - M008 adds a V8 heap limit per runtime (`js_heap_limit`), client-disconnect cancellation for PATCH
   jobs, and a fail-fast queue that answers 503 `js_busy` while script goals retry.
+- M009 adds a `/v2` store API with plain JSON containers, Promise/async PATCH results, an `rs3`
+  JavaScript facade, structured JSON request logs, `SERVER__HOST`/`SERVER__PORT` aliases with
+  loopback defaults, and a thin-LTO stripped release profile.
 
 ### Pending Todos
 
@@ -133,10 +136,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-21T12:14:30.389Z
-Stopped at: Milestone v0.2 complete and archived; next: /gsd-new-milestone (operator UAT for phases 02 and 06 pending)
+Last session: 2027-01-01T16:31:00.000Z
+Stopped at: Milestone v0.5 M009 started; Phase 16 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Run `/gsd-autonomous` for milestone v0.5 M009 (phases 16–19)
