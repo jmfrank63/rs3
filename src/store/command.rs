@@ -189,6 +189,14 @@ fn journal(e: JournalError) -> StoreError {
     StoreError::Storage(e.to_string())
 }
 
+fn snapshot_in(txn: &WriteTransaction, cmd: &Command) -> Result<Response, JournalError> {
+    match cmd {
+        Command::PutSnapshot { name, bundle } => snapshot_put_in(txn, name, bundle),
+        Command::RemoveSnapshot { name } => snapshot_remove_in(txn, name),
+        _ => Err(JournalError::Storage("not a snapshot command".into())),
+    }
+}
+
 fn snapshot_put_in(
     txn: &WriteTransaction,
     name: &str,
@@ -326,10 +334,7 @@ pub(crate) fn apply_in(
                 (answer, None)
             })
             .map_err(journal),
-        Command::PutSnapshot { name, bundle } => snapshot_put_in(txn, name, bundle)
-            .map(|answer| (answer, None))
-            .map_err(journal),
-        Command::RemoveSnapshot { name } => snapshot_remove_in(txn, name)
+        Command::PutSnapshot { .. } | Command::RemoveSnapshot { .. } => snapshot_in(txn, cmd)
             .map(|answer| (answer, None))
             .map_err(journal),
         Command::ScriptOp {

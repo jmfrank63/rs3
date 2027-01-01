@@ -208,6 +208,37 @@ fn get_meta_in(
         .map_err(meta_error)
 }
 
+fn existing_outcome(
+    txn: &redb::WriteTransaction,
+    name: &str,
+    meta: &SnapshotMeta,
+    bundle: &[u8],
+) -> Result<Option<PutOutcome>, JournalError> {
+    let existing = {
+        let table = txn.open_table(META).map_err(storage)?;
+        match table.get(name).map_err(storage)? {
+            Some(raw) => {
+                Some(serde_json::from_str::<SnapshotMeta>(raw.value()).map_err(meta_error)?)
+            }
+            None => None,
+        }
+    };
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    if existing.checksum != meta.checksum || existing.size != meta.size {
+        return Ok(Some(PutOutcome::Conflict));
+    }
+    let table = txn.open_table(BUNDLES).map_err(storage)?;
+    let old = table.get(name).map_err(storage)?;
+    let same = old.is_some_and(|old| old.value() == bundle);
+    Ok(Some(if same {
+        PutOutcome::Stored(existing)
+    } else {
+        PutOutcome::Conflict
+    }))
+}
+
 /// Store `bundle` under `name` in `txn`, idempotently for identical bytes and conflicting for
 /// different bytes.
 pub(crate) fn put_in(
@@ -220,27 +251,8 @@ pub(crate) fn put_in(
         size: bundle.len(),
         checksum: checksum(bundle),
     };
-    let existing = {
-        let table = txn.open_table(META).map_err(storage)?;
-        match table.get(name).map_err(storage)? {
-            Some(raw) => {
-                Some(serde_json::from_str::<SnapshotMeta>(raw.value()).map_err(meta_error)?)
-            }
-            None => None,
-        }
-    };
-    if let Some(existing) = existing {
-        if existing.checksum != meta.checksum || existing.size != meta.size {
-            return Ok(PutOutcome::Conflict);
-        }
-        let table = txn.open_table(BUNDLES).map_err(storage)?;
-        let old = table.get(name).map_err(storage)?;
-        let same = old.is_some_and(|old| old.value() == bundle);
-        return Ok(if same {
-            PutOutcome::Stored(existing)
-        } else {
-            PutOutcome::Conflict
-        });
+    if let Some(outcome) = existing_outcome(txn, name, &meta, bundle)? {
+        return Ok(outcome);
     }
     {
         let mut table = txn.open_table(BUNDLES).map_err(storage)?;
