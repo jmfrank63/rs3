@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.2
-status: Awaiting next milestone
-stopped_at: "Milestone v0.2 complete and archived; next: /gsd-new-milestone (operator UAT for phases 02 and 06 pending)"
-last_updated: "2026-10-21T12:14:30.417Z"
-last_activity: 2026-10-21
-last_activity_desc: Milestone v0.2 completed and archived
-state_head: 2d70904b59ce5ef5a9e950fdb01ca8110ac0358a
+milestone: v0.3
+milestone_name: M007 Git-backed coding goals
+status: planning
+last_updated: "2027-01-01T08:27:10.851Z"
+last_activity: 2027-01-01
 progress:
-  total_phases: 6
-  completed_phases: 4
-  total_plans: 16
-  completed_plans: 16
-  percent: 67
-current_phase: 2
-current_phase_name: HTTP API Port & Error Handling
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-10-21)
 
 ## Current Position
 
-Phase: Milestone v0.2 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-10-21 — Milestone v0.2 completed and archived
+Status: Defining requirements
+Last activity: 2027-01-01 — Milestone v0.3 started
 
 ## Performance Metrics
 

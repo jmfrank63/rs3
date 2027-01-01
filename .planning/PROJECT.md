@@ -22,12 +22,28 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.2 rs3 toolchain modernization: shipped 2026-10-21** on branch `modernize-toolchain`.
-The branch is not yet merged into `main` or pushed, and the `v0.2` tag is local only.
+**v0.3 M007 git-backed coding goals: in progress.** The v0.2 toolchain modernization shipped on
+2026-10-21. Since then milestones M002–M006 completed build-order steps 2–7 of
+`docs/distributed-design.md`: Raft clustering, Reed-Solomon sealing, the T3 Code ACP adapter, a real
+local model with durable thinking, and the coding loop as a durable goal. The repository is on Rust
+1.99.1 / edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-- 6 phases and 16 plans. All 47 v1 requirements are checked off. DEPL-03 is partial: the unit's root-only behaviour still needs a real server.
-- About 5,600 lines of Rust in 13 files under `src/`, and 216 tests. The full gate is green locally and on x86_64 CI (run 39527188207, 0 annotations).
-- The milestone closed with an override. Phases 02 and 06 are `human_needed`, with 02-UAT items 2–3 and 06-UAT items 1–7 open. See STATE.md Deferred Items and `milestones/v0.2-MILESTONE-AUDIT.md`.
+## Current Milestone: v0.3 M007 Git-backed coding goals
+
+**Goal:** A coding goal that ends in `success` commits its files to a git repository kept in rs3's
+replicated store and served read-only over HTTP so `git clone` works, with the commit journaled as
+the first external action and never repeated on restart or failover.
+
+**Target features:**
+- a deterministic git object/tree/commit writer and a passing coding goal that commits its files
+  (COMP-01, COMP-02, COMP-03);
+- repository objects and refs in the replicated state machine and snapshot image (STORE-01);
+- read-only dumb HTTP serving and `git clone` through any node, after restart, failover and sealing
+  (SERVE-01, SERVE-02, SERVE-03, CLUST-01, CLUST-02, SERVE-04);
+- a journaled intent and result around the commit so a crash or failover never creates a second
+  commit (ACT-01, ACT-02, ACT-03);
+- unsafe file-name rejection, smoke coverage, docs and unchanged existing behaviour (SAFE-01,
+  SMOKE-01, DOCS-01, REG-01).
 
 ## Next Milestone Goals
 
@@ -88,7 +104,25 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 ### Active
 
-None yet. `/gsd-new-milestone` defines the next milestone's requirements; the candidates are listed under Next Milestone Goals.
+Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
+
+- [ ] **COMP-01**: A passing coding goal commits its final files to `goal-{id}` before `CodeEnd`; other outcomes create no repository
+- [ ] **COMP-02**: A commit id and object bytes depend only on the committed goal records, never the clock or node
+- [ ] **COMP-03**: `GET /goals/{id}` gains `commit` and `repository` for coding goals and changes nothing else
+- [ ] **STORE-01**: Repository objects and refs live in the replicated state machine and its snapshot image
+- [ ] **SERVE-01**: Read-only dumb HTTP routes serve `info/refs`, `HEAD` and loose objects
+- [ ] **SERVE-02**: A standard `git clone` of a passing goal checks out the files on one node
+- [ ] **SERVE-03**: Reads on a follower use a read barrier so a clone after `GET /goals/{id}` sees the commit
+- [ ] **ACT-01**: The goal stream records an intent before the repository action
+- [ ] **ACT-02**: The action is idempotent and the outcome is recorded before `CodeEnd`
+- [ ] **ACT-03**: Restore or failover with an intent and no result never repeats a commit or conflicts silently
+- [ ] **CLUST-01**: A commit replicates to every node, survives snapshot install and is part of catch-up
+- [ ] **CLUST-02**: A clone is identical through any node, after restart, failover and sealing
+- [ ] **SERVE-04**: The git route is read-only, rejects unknown repositories and unsafe paths
+- [ ] **SAFE-01**: Unsafe file names from the model are rejected as rule violations and fed back
+- [ ] **SMOKE-01**: `scripts/ci-smoke.sh` runs a passing coding goal and clones it on one and three nodes
+- [ ] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document git-backed goals and build step 8
+- [ ] **REG-01**: Text goals, script goals, sessions, ACP streaming and non-coding goals are unchanged
 
 ### Out of Scope
 
@@ -180,4 +214,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-10-21 after v0.2 milestone*
+*Last updated: 2027-01-01 after starting milestone v0.3 M007 git-backed coding goals*
