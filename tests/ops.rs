@@ -91,6 +91,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unsettled_promise_answers_422_and_logs_the_error() {
+        let dir = TempDir::new("ops-unsettled");
+        let server = Server::start(&dir.0, None, &[]);
+        let seed = serde_json::json!({"pending": "new Promise(() => {})"}).to_string();
+        let (status, body) = server.request_status("POST", "/v2/insert", &seed);
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = server.request_status("PATCH", "/key/pending", "");
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            body,
+            r#"{"error":"js_error","message":"Uncaught Error: promise did not settle"}"#
+        );
+        poll("the unsettled promise error log", 5, || {
+            let log = dir.0.join(format!("rs3-{}.log", server.port));
+            let text = std::fs::read_to_string(log).unwrap_or_default();
+            text.contains("promise did not settle").then_some(())
+        });
+    }
+
+    #[test]
     fn server_env_aliases_configure_the_real_server() {
         let dir = TempDir::new("ops-alias");
         let port = free_port();

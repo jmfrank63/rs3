@@ -291,13 +291,8 @@ fn stringify<'s>(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use crate::js::ops::ExecCtx;
-    use crate::js::{ExecError, JobState, block_on, run_js, test_executor};
+    use crate::js::{ExecError, block_on, run_js, test_executor};
     use crate::store::Store;
-
-    use super::run_script;
 
     fn script_err(m: &str) -> Result<String, ExecError> {
         Err(ExecError::Script {
@@ -375,18 +370,6 @@ mod tests {
             run_js(&Store::new(), "new Promise(() => {})"),
             script_err("Uncaught Error: promise did not settle")
         );
-    }
-
-    #[test]
-    fn an_unsettled_promise_logs_one_script_error() {
-        let job = Arc::new(JobState::default());
-        let ctx = ExecCtx::new(Store::new(), Arc::clone(&job), "p", 4);
-        assert_eq!(
-            run_script(ctx, "p", "new Promise(() => {})".into()),
-            script_err("Uncaught Error: promise did not settle")
-        );
-        assert_eq!(job.error_log_count(), 1);
-        assert!(job.error_lines()[0].contains("promise did not settle"));
     }
 
     #[test]
