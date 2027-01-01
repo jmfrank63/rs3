@@ -218,4 +218,27 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
+
+    #[test]
+    fn object_path_requires_two_and_thirty_eight_lowercase_hex_digits() {
+        let valid = "0".repeat(38);
+        assert_eq!(
+            object_path(&format!("ab/{valid}")),
+            Some(format!("ab{valid}"))
+        );
+        for bad in [
+            format!("abc/{valid}"),
+            format!("a/{valid}"),
+            format!("ab/{}", "0".repeat(37)),
+            format!("ab/{}", "0".repeat(39)),
+            format!("zz/{valid}"),
+            format!("ab/{}", "g".repeat(38)),
+            format!("aB/{valid}"),
+            "ab".to_owned(),
+            "ab/".to_owned(),
+            format!("ab/{valid}/x"),
+        ] {
+            assert_eq!(object_path(&bad), None, "{bad}");
+        }
+    }
 }
