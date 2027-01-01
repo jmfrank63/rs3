@@ -10,25 +10,25 @@ Requirements for milestone v0.5 (M009: API v2 and operations), from the brief
 
 ### Versioned API and Promises
 
-- [ ] **APIV-01**: A `/v2` store API returns ordinary JSON objects and arrays (`GET /v2/`, `/v2/ip`, `/v2/list`, `/v2/key/{key}`, `POST /v2/insert`, `DELETE` and `PATCH /v2/key/{key}`), reuses validation/barriers/cluster proposals and keeps legacy route bodies byte-identical
-- [ ] **APIV-02**: `PATCH` (legacy and `/v2`) resolves a returned Promise or `async` result to its stringified value, reports a rejection as 422 `js_error`, fails a promise still pending after microtasks with 422 `js_error` without hanging, and keeps timeout, heap, depth, cancellation and replay behaviour
+- [x] **APIV-01**: A `/v2` store API returns ordinary JSON objects and arrays (`GET /v2/`, `/v2/ip`, `/v2/list`, `/v2/key/{key}`, `POST /v2/insert`, `DELETE` and `PATCH /v2/key/{key}`), reuses validation/barriers/cluster proposals and keeps legacy route bodies byte-identical
+- [x] **APIV-02**: `PATCH` (legacy and `/v2`) resolves a returned Promise or `async` result to its stringified value, reports a rejection as 422 `js_error`, fails a promise still pending after microtasks with 422 `js_error` without hanging, and keeps timeout, heap, depth, cancellation and replay behaviour
 
 ### Facade and configuration
 
-- [ ] **APIV-03**: Every runtime (top-level, nested, logged and unlogged) has a global `rs3` facade wrapping the five store ops (`get`, `delete`, `patch`, `list`, `insert`), supports plain-object inserts and quiet-stop empty results, and leaves `Deno.core.ops.op_rs3_*` unchanged
+- [x] **APIV-03**: Every runtime (top-level, nested, logged and unlogged) has a global `rs3` facade wrapping the five store ops (`get`, `delete`, `patch`, `list`, `insert`), supports plain-object inserts and quiet-stop empty results, and leaves `Deno.core.ops.op_rs3_*` unchanged
 
-- [ ] **OPS-02**: `SERVER__HOST` and `SERVER__PORT` are accepted environment aliases for the dotted keys, host/port default to `127.0.0.1:5000`, explicit values win, single-underscore names stay invalid, and invalid values or malformed dotenv remain errors
+- [x] **OPS-02**: `SERVER__HOST` and `SERVER__PORT` are accepted environment aliases for the dotted keys, host/port default to `127.0.0.1:5000`, explicit values win, single-underscore names stay invalid, and invalid values or malformed dotenv remain errors
 
 ### Logging and release
 
-- [ ] **OPS-01**: Every HTTP request writes one compact JSON line to stderr with `ts_ms`, `level`, `event`, `method`, `path`, `status` and `duration_ms`, without bodies, headers or query strings, and stdout stays unchanged
+- [x] **OPS-01**: Every HTTP request writes one compact JSON line to stderr with `ts_ms`, `level`, `event`, `method`, `path`, `status` and `duration_ms`, without bodies, headers or query strings, and stdout stays unchanged
 
-- [ ] **OPS-04**: `Cargo.toml` has a release profile with thin LTO and symbol stripping, `Cargo.lock` is unchanged, and the release binary builds with `--locked` and passes `scripts/ci-smoke.sh`
+- [x] **OPS-04**: `Cargo.toml` has a release profile with thin LTO and symbol stripping, `Cargo.lock` is unchanged, and the release binary builds with `--locked` and passes `scripts/ci-smoke.sh`
 
 ### Documentation and regression
 
-- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document `/v2`, the `rs3` facade, Promise/async results, `SERVER__HOST`/`SERVER__PORT` defaults, the JSON request log line and the release profile
-- [ ] **REG-01**: Legacy routes keep their exact responses except resolved Promise results, existing ops/limits/script goals/replay/cluster/sessions/ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document `/v2`, the `rs3` facade, Promise/async results, `SERVER__HOST`/`SERVER__PORT` defaults, the JSON request log line and the release profile
+- [x] **REG-01**: Legacy routes keep their exact responses except resolved Promise results, existing ops/limits/script goals/replay/cluster/sessions/ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -63,14 +63,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| APIV-01 | Phase 16 | Pending |
-| APIV-02 | Phase 16 | Pending |
-| APIV-03 | Phase 17 | Pending |
-| OPS-02 | Phase 17 | Pending |
-| OPS-01 | Phase 18 | Pending |
-| OPS-04 | Phase 18 | Pending |
-| DOCS-01 | Phase 19 | Pending |
-| REG-01 | Phase 19 | Pending |
+| APIV-01 | Phase 16 | Complete |
+| APIV-02 | Phase 16 | Complete |
+| APIV-03 | Phase 17 | Complete |
+| OPS-02 | Phase 17 | Complete |
+| OPS-01 | Phase 18 | Complete |
+| OPS-04 | Phase 18 | Complete |
+| DOCS-01 | Phase 19 | Complete |
+| REG-01 | Phase 19 | Complete |
 
 **Coverage:**
 - v1 requirements: 8 total

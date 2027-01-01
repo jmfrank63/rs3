@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v0.5
 milestone_name: M009 API v2 and operations
-status: planning
-last_updated: "2027-01-01T16:31:00.000Z"
+status: Milestone v0.5 complete
+last_updated: "2027-01-01T17:25:00.000Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 4
   total_plans: 0
   completed_plans: 0
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Phase 16 — Versioned `/v2` API and Promise/async PATCH results.
+**Current focus:** Milestone v0.5 M009 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: 16 of 19 (Versioned `/v2` API and Promise/async PATCH results)
+Phase: Milestone v0.5 complete
 Plan: —
-Status: Ready to plan
-Last activity: 2027-01-01 — Milestone v0.5 started; roadmap created (4 phases, 8 requirements)
+Status: Awaiting next milestone
+Last activity: 2027-01-01 — Milestone v0.5 completed (phases 16–19, 8 requirements)
 
 ## Performance Metrics
 
@@ -136,10 +136,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-01T16:31:00.000Z
-Stopped at: Milestone v0.5 M009 started; Phase 16 ready to plan
+Last session: 2027-01-01T17:25:00.000Z
+Stopped at: Milestone v0.5 M009 complete; next: /gsd-new-milestone
 Resume file: None
 
 ## Operator Next Steps
 
-- Run `/gsd-autonomous` for milestone v0.5 M009 (phases 16–19)
+- Start the next milestone with /gsd-new-milestone
