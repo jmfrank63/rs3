@@ -41,6 +41,27 @@ const SANDBOX_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most tokens a candle goal's prompt and output may hold together.
 const CONTEXT: u64 = 4096;
 
+/// Test-only fault injection for crash and conflict tests; no effect in release builds.
+#[cfg(debug_assertions)]
+fn fault(name: &str) -> bool {
+    std::env::var("RS3_TEST_FAULT").ok().as_deref() == Some(name)
+}
+
+#[cfg(not(debug_assertions))]
+fn fault(_name: &str) -> bool {
+    false
+}
+
+#[cfg(debug_assertions)]
+fn fault_exit(name: &str) {
+    if fault(name) {
+        std::process::exit(86);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn fault_exit(_name: &str) {}
+
 /// The start record of a candle generation over `prompt_tokens`; `Err` says the prompt and
 /// `budget` do not fit the context.
 fn candle_start(
@@ -828,6 +849,9 @@ impl Goals {
             view
         });
         let (status, error, output, reason) = match records.last() {
+            Some(Record::CodeEnd { outcome }) if outcome == "commit_conflict" => {
+                ("failed", Some("commit_conflict"), None, None)
+            }
             Some(Record::CodeEnd { .. }) => ("done", None, None, None),
             _ if code.is_some() => {
                 let (status, error) = flags(cancelled, running, failed, false, progress);
@@ -1033,14 +1057,35 @@ impl Goals {
                     commit: plan.commit,
                     files,
                 };
-                return self.commit_records(goal.id, fence, seq, vec![record]);
+                let more = self.commit_records(goal.id, fence, seq, vec![record])?;
+                fault_exit("git_after_intent");
+                return Ok(more);
             }
         };
         let plan = git::build(goal.id, state.task(), &files).map_err(JournalError::Storage)?;
         if plan.repository != repository || plan.commit != commit {
-            return Err(JournalError::Storage("commit_conflict".into()));
+            return self.commit_records(
+                goal.id,
+                fence,
+                seq,
+                vec![Record::CodeEnd {
+                    outcome: "commit_conflict".into(),
+                }],
+            );
         }
-        self.write_repo(&repository, &commit, &plan.objects)?;
+        if fault("git_conflict")
+            || self.write_repo(&repository, &commit, &plan.objects)? == git::Written::Conflict
+        {
+            return self.commit_records(
+                goal.id,
+                fence,
+                seq,
+                vec![Record::CodeEnd {
+                    outcome: "commit_conflict".into(),
+                }],
+            );
+        }
+        fault_exit("git_after_action");
         let mut more = vec![Record::CommitResult { repository, commit }];
         more.push(Record::CodeEnd {
             outcome: "success".into(),
@@ -1054,17 +1099,15 @@ impl Goals {
         repository: &str,
         commit: &str,
         objects: &[(String, Vec<u8>)],
-    ) -> Result<(), JournalError> {
+    ) -> Result<git::Written, JournalError> {
         if self.0.me.is_some() {
             return match self.propose(Command::CommitRepo {
                 repository: repository.to_owned(),
                 commit: commit.to_owned(),
                 objects: objects.to_vec(),
             })? {
-                Response::RepoCommitted => Ok(()),
-                Response::Refused(code) if code == "commit_conflict" => {
-                    Err(JournalError::Storage("commit_conflict".into()))
-                }
+                Response::RepoCommitted => Ok(git::Written::Ok),
+                Response::Refused(code) if code == "commit_conflict" => Ok(git::Written::Conflict),
                 Response::Refused(code) => Err(JournalError::Unavailable(code)),
                 other => Err(JournalError::Storage(format!(
                     "unexpected answer: {other:?}"
@@ -1073,8 +1116,11 @@ impl Goals {
         }
         let txn = self.0.db.begin_write().map_err(storage)?;
         match git::write_in(&txn, repository, commit, objects)? {
-            git::Written::Ok => txn.commit().map_err(storage),
-            git::Written::Conflict => Err(JournalError::Storage("commit_conflict".into())),
+            written @ git::Written::Ok => {
+                txn.commit().map_err(storage)?;
+                Ok(written)
+            }
+            written @ git::Written::Conflict => Ok(written),
         }
     }
 
