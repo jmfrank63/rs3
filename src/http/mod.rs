@@ -5,6 +5,7 @@ use crate::state::AppState;
 use error::ApiError;
 
 pub mod error;
+pub mod git;
 pub mod goals;
 pub mod kv;
 pub mod raft;
@@ -23,6 +24,7 @@ pub fn configure(state: AppState) -> impl Fn(&mut web::ServiceConfig) + Clone + 
             .service(status)
             .service(patch_key)
             .configure(kv::configure)
+            .configure(git::configure)
             .configure(goals::configure)
             .configure(sessions::configure);
     }

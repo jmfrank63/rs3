@@ -861,6 +861,16 @@ impl Goals {
         }))
     }
 
+    /// The commit id `repository`'s `refs/heads/main` names, or `None` when absent.
+    pub fn git_head(&self, repository: &str) -> Result<Option<String>, JournalError> {
+        git::head(&self.0.db, repository)
+    }
+
+    /// The compressed loose object `id` of `repository`, or `None` when absent.
+    pub fn git_object(&self, repository: &str, id: &str) -> Result<Option<Vec<u8>>, JournalError> {
+        git::object(&self.0.db, repository, id)
+    }
+
     /// The text of a generation's committed tokens, or `None` when this node lacks its model.
     fn render(&self, state: &ThinkingState) -> Option<String> {
         if state.engine != "candle" {
