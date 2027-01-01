@@ -95,6 +95,10 @@ pub enum Command {
         commit: String,
         objects: Vec<(String, Vec<u8>)>,
     },
+    /// Store a git bundle snapshot under a validated name; `bundle` is base64 for compact JSON.
+    PutSnapshot { name: String, bundle: String },
+    /// Remove the snapshot under `name`; absent is refused as `not_found`.
+    RemoveSnapshot { name: String },
 }
 
 /// What a `Command` answered.
@@ -123,6 +127,8 @@ pub enum Response {
     Sealed,
     Confirmed,
     RepoCommitted,
+    SnapshotStored(crate::snapshots::SnapshotMeta),
+    SnapshotRemoved(crate::snapshots::SnapshotMeta),
     /// The fence was taken over; nothing was written.
     Fenced {
         task: u64,
@@ -181,6 +187,27 @@ fn append_in(
 
 fn journal(e: JournalError) -> StoreError {
     StoreError::Storage(e.to_string())
+}
+
+fn snapshot_put_in(
+    txn: &WriteTransaction,
+    name: &str,
+    bundle: &str,
+) -> Result<Response, JournalError> {
+    let Some(bytes) = crate::snapshots::decode_bundle(bundle) else {
+        return Ok(Response::Refused("invalid_bundle".into()));
+    };
+    match crate::snapshots::put_in(txn, name, &bytes)? {
+        crate::snapshots::PutOutcome::Stored(meta) => Ok(Response::SnapshotStored(meta)),
+        crate::snapshots::PutOutcome::Conflict => Ok(Response::Refused("snapshot_exists".into())),
+    }
+}
+
+fn snapshot_remove_in(txn: &WriteTransaction, name: &str) -> Result<Response, JournalError> {
+    match crate::snapshots::remove_in(txn, name)? {
+        Some(meta) => Ok(Response::SnapshotRemoved(meta)),
+        None => Ok(Response::Refused("not_found".into())),
+    }
 }
 
 /// Carry out `cmd` in `txn`: the one apply function for every durable change. Key/value
@@ -298,6 +325,12 @@ pub(crate) fn apply_in(
                 };
                 (answer, None)
             })
+            .map_err(journal),
+        Command::PutSnapshot { name, bundle } => snapshot_put_in(txn, name, bundle)
+            .map(|answer| (answer, None))
+            .map_err(journal),
+        Command::RemoveSnapshot { name } => snapshot_remove_in(txn, name)
+            .map(|answer| (answer, None))
             .map_err(journal),
         Command::ScriptOp {
             task,
@@ -1065,5 +1098,57 @@ mod tests {
                 Err(StoreError::InvalidInput(_))
             ));
         }
+    }
+
+    #[test]
+    fn snapshot_commands_store_idempotently_conflict_remove_and_refuse_bad_input() {
+        let node = Node::new();
+        let bundle = b"# v2 git bundle\n0123456789abcdef0123456789abcdef01234567 HEAD\n\nPACK";
+        let encoded = crate::snapshots::encode_bundle(bundle);
+        let put = Command::PutSnapshot {
+            name: "work".into(),
+            bundle: encoded.clone(),
+        };
+        assert!(matches!(node.apply(&put), Response::SnapshotStored(_)));
+        assert!(matches!(node.apply(&put), Response::SnapshotStored(_)));
+        let other = crate::snapshots::encode_bundle(
+            b"# v2 git bundle\n0123456789abcdef0123456789abcdef01234567 HEAD\n\nOTHER",
+        );
+        assert_eq!(
+            node.apply(&Command::PutSnapshot {
+                name: "work".into(),
+                bundle: other,
+            }),
+            Response::Refused("snapshot_exists".into())
+        );
+        assert_eq!(
+            node.apply(&Command::PutSnapshot {
+                name: "bad".into(),
+                bundle: "not base64".into(),
+            }),
+            Response::Refused("invalid_bundle".into())
+        );
+        assert_eq!(
+            crate::snapshots::bundle(&node.db, "work")
+                .unwrap()
+                .as_deref(),
+            Some(bundle.as_slice())
+        );
+        assert_eq!(
+            node.apply(&Command::RemoveSnapshot {
+                name: "work".into(),
+            }),
+            Response::SnapshotRemoved(crate::snapshots::SnapshotMeta {
+                name: "work".into(),
+                size: bundle.len(),
+                checksum: crate::snapshots::checksum(bundle),
+            })
+        );
+        assert_eq!(
+            node.apply(&Command::RemoveSnapshot {
+                name: "work".into(),
+            }),
+            Response::Refused("not_found".into())
+        );
     }
 }

@@ -6,7 +6,7 @@
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
-- 🔄 **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (in progress)
+- ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
 
 ## Phases
 
@@ -212,16 +212,16 @@ behaviour remains unchanged.
   2. Existing v0 routes, seven ops, limits, script goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
-### 🔄 v0.6 M010 Workspace snapshots and backup (In progress)
+### ✅ v0.6 M010 Workspace snapshots and backup (Shipped: 2027-01-01)
 
 **Milestone Goal:** rs3 keeps named workspace snapshots as git bundles in its replicated store, so
 a workspace can be backed up, listed, downloaded, deleted and restored by cloning the downloaded
 bundle, on one node and on a cluster.
 
-- [ ] Phase 20: Snapshot storage, commands and Raft image
-- [ ] Phase 21: `/v2/snapshots` HTTP API, validation and limits
-- [ ] Phase 22: Git restore, replication, failover and snapshot catch-up
-- [ ] Phase 23: Documentation and regression checks
+- [x] Phase 20: Snapshot storage, commands and Raft image — completed 2027-01-01
+- [x] Phase 21: `/v2/snapshots` HTTP API, validation and limits — completed 2027-01-01
+- [x] Phase 22: Git restore, replication, failover and snapshot catch-up — completed 2027-01-01
+- [x] Phase 23: Documentation and regression checks — completed 2027-01-01
 
 #### Phase 20: Snapshot storage, commands and Raft image
 
@@ -293,7 +293,7 @@ unchanged.
 | 17. `rs3` JS facade and config aliases/defaults | v0.5 | 0/0 | Complete | 2027-01-01 |
 | 18. Structured request logging and release profile tuning | v0.5 | 0/0 | Complete | 2027-01-01 |
 | 19. Documentation and regression checks | v0.5 | 0/0 | Complete | 2027-01-01 |
-| 20. Snapshot storage, commands and Raft image | v0.6 | 0/0 | Pending | - |
-| 21. `/v2/snapshots` HTTP API, validation and limits | v0.6 | 0/0 | Pending | - |
-| 22. Git restore, replication, failover and snapshot catch-up | v0.6 | 0/0 | Pending | - |
-| 23. Documentation and regression checks | v0.6 | 0/0 | Pending | - |
+| 20. Snapshot storage, commands and Raft image | v0.6 | 0/0 | Complete | 2027-01-01 |
+| 21. `/v2/snapshots` HTTP API, validation and limits | v0.6 | 0/0 | Complete | 2027-01-01 |
+| 22. Git restore, replication, failover and snapshot catch-up | v0.6 | 0/0 | Complete | 2027-01-01 |
+| 23. Documentation and regression checks | v0.6 | 0/0 | Complete | 2027-01-01 |

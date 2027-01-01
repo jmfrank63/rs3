@@ -302,7 +302,7 @@ Errors from rs3 have `content-type: application/json` and the body
 |--------|---------|-------|-----------------------|
 | 400 | `malformed_json` | `POST /insert` with `{"a"` | `{"error":"malformed_json","message":"malformed JSON: EOF while parsing an object at line 1 column 4"}` |
 | 400 | `malformed_json` | `POST /insert` with an empty body | `{"error":"malformed_json","message":"malformed JSON: EOF while parsing a value at line 1 column 0"}` |
-| 404 | `not_found` | `GET`, `DELETE` or `PATCH /key/greeting` when the key does not exist (also on an empty store) | `{"error":"not_found","message":"key not found: greeting"}` |
+| 404 | `not_found` | `GET`, `DELETE` or `PATCH /key/greeting` when the key does not exist (also on an empty store), or a missing snapshot | `{"error":"not_found","message":"key not found: greeting"}` |
 | 422 | `invalid_input` | `POST /insert` with `[1]` | `{"error":"invalid_input","message":"invalid input: insert body must be a JSON object"}` |
 | 422 | `invalid_input` | `POST /insert` with `{"a":1}` | `{"error":"invalid_input","message":"invalid input: value for key a must be a string"}` |
 | 422 | `js_error` | PATCH of `throw new Error("boom")` | `{"error":"js_error","message":"Uncaught Error: boom"}` |
@@ -313,8 +313,9 @@ Errors from rs3 have `content-type: application/json` and the body
 | 503 | `js_busy` | PATCH while every JS worker is busy and the queue is full | `{"error":"js_busy","message":"the JS job queue is full"}` |
 | 500 | `internal` | a fault in the JS host (taken from the code; it cannot be triggered on demand) | `{"error":"internal","message":"internal error"}` |
 | 409 | `turn_conflict` | `POST /sessions/{id}/turns` that skips a turn number or changes a recorded prompt | `{"error":"turn_conflict","message":"turn does not follow the session or its prompt differs from the recorded one"}` |
+| 409 | `snapshot_exists` | `PUT /v2/snapshots/work` with different bytes under an existing name | `{"error":"snapshot_exists","message":"snapshot already exists: work"}` |
 | 503 | `goals_unavailable` | a goal or session route without `STORAGE.PATH` | `{"error":"goals_unavailable","message":"goals need a database; set STORAGE.PATH"}` |
-| 503 | `unavailable` | cluster: the write could not be committed or confirmed | message `unavailable` |
+| 503 | `unavailable` | cluster: the write could not be committed or confirmed; also a snapshot route without `STORAGE.PATH` | message `unavailable` |
 | 503 | `no_quorum` | cluster: no leader or majority answered in time | message `no quorum` |
 | 503 | `outcome_unknown` | cluster: a write was handed on and not answered; it may still commit, so check before retrying | message `outcome unknown` |
 | 503 | `fragments_unavailable` | cluster: a sealed goal's output could not be rebuilt from enough fragments | message `fragments unavailable` |
@@ -323,13 +324,48 @@ Two answers come from actix-web itself, not from rs3:
 
 | Status | Cause | Response |
 |--------|-------|----------|
-| 413 | request body over 262144 bytes | `Payload reached size limit`, `content-type: text/plain; charset=utf-8` |
+| 413 | request body over 262144 bytes (2 MiB on `/v2/snapshots/{name}`, whose own 512 KiB limit is checked by rs3) | `Payload reached size limit`, `content-type: text/plain; charset=utf-8` |
 | 404 | unknown path (`GET /nope`) | empty body |
 | 405 | known path, wrong method (`POST /`, `PUT /key/x`) | empty body, with an `allow` header listing the methods |
 
 What a PATCH script can do, and the limits that produce 422 `js_depth_limit`,
 422 `js_heap_limit`, 504 `js_timeout` and 503 `js_busy`, are described in the
 JavaScript ops and Limits sections.
+
+## Workspace snapshots
+
+Workspace snapshots keep named git bundles in rs3's replicated store (`STORAGE.PATH` is
+required; without it the snapshot routes answer 503 `unavailable`). They are full copies in
+the state machine, replicated through Raft and carried in the Raft snapshot image, so a
+snapshot survives restart, a leader kill and a node that catches up from a snapshot.
+
+| Method and path | Request body | Status | Response body |
+|-----------------|--------------|--------|---------------|
+| `PUT /v2/snapshots/{name}` | raw git bundle | 200 | `{"name":"work","size":1234,"checksum":"<64 lowercase hex>"}` |
+| `GET /v2/snapshots` | — | 200 | JSON array of those metadata objects, sorted by name |
+| `GET /v2/snapshots/{name}` | — | 200 | metadata object |
+| `GET /v2/snapshots/{name}/bundle` | — | 200 | the exact stored bundle bytes (`application/octet-stream`) |
+| `DELETE /v2/snapshots/{name}` | — | 200 | metadata object of the removed snapshot |
+
+A name is 1 to 64 characters of ASCII letters, digits, `.`, `_` and `-`, starting with a
+letter or digit. The body must be a git bundle of at most 524288 bytes (512 KiB): its first
+line is `# v2 git bundle` or `# v1 git bundle`, followed by at least one header line that
+starts with a 40-character lowercase hex object id and a space, a blank line and non-empty
+pack data. The metadata carries the byte `size` and the lowercase hex `blake3` `checksum`.
+Storing identical bytes again is idempotent (200 with the same metadata); storing different
+bytes under an existing name answers 409 `snapshot_exists`; an invalid name or bundle or a
+body over the limit answers 422 `invalid_input`; a missing snapshot answers 404
+`not_found`. Reads use the read barrier, and validation runs before any write or proposal.
+
+Back up and restore a workspace with the git CLI:
+
+```sh
+git bundle create work.bundle --all
+curl -s -X PUT --data-binary @work.bundle http://127.0.0.1:5000/v2/snapshots/work
+curl -s http://127.0.0.1:5000/v2/snapshots
+curl -s -o work.bundle http://127.0.0.1:5000/v2/snapshots/work/bundle
+git clone work.bundle restored
+```
 
 ## Goals
 

@@ -1,5 +1,36 @@
 # Milestones
 
+## v0.6 M010 Workspace snapshots and backup (Shipped: 2027-01-01)
+
+**Delivered:** rs3 keeps named git-bundle workspace snapshots in its replicated store: upload, list,
+metadata, exact-byte download and delete under `/v2/snapshots`, validation of names and bundle headers
+with a 512 KiB limit, Raft replication and snapshot-image catch-up, and restore by cloning a downloaded
+bundle.
+
+**Phases completed:** 4 phases (20–23), 6 requirements.
+
+**Key accomplishments:**
+- **Durable snapshot storage:** `src/snapshots.rs` stores metadata and exact bundle bytes in replicated
+  redb tables through `Command::PutSnapshot` and `Command::RemoveSnapshot`, with idempotent identical
+  stores, `snapshot_exists` conflicts, `not_found` removals, base64 command encoding and carry-over in
+  the Raft state-machine `Image`.
+- **HTTP API and validation:** `/v2/snapshots` upload, sorted list, metadata, download and delete with
+  read barrier, safe name rules, git bundle header/blank-line/pack validation, the 512 KiB limit and the
+  404/409/422/503 error contract; requests without `STORAGE.PATH` answer 503 `unavailable`.
+- **Restore and cluster:** real `git bundle create` upload/download is byte-identical and `git clone`
+  restores the repository; snapshots survive restart, replicate through every node, survive a leader
+  kill and arrive on a node restarted from an empty database directory via a Raft snapshot image.
+- **Docs and regression:** `Readme.md` and `docs/distributed-design.md` document the snapshot API,
+  backup/restore flow and replicated full-copy semantics; existing routes, JS ops, git goals, goals,
+  cluster, sessions and ACP stay green.
+
+**Requirements:** 6/6 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, changed-Rust mutation
+checks, CI required checks). No human UAT pending.
+
+---
+
 ## v0.5 M009 API v2 and operations (Shipped: 2027-01-01)
 
 **Delivered:** rs3 has a `/v2` store API with plain JSON responses, PATCH awaits returned

@@ -17,6 +17,7 @@ pub mod raft;
 pub mod sandbox;
 pub mod seal;
 pub mod sessions;
+pub mod snapshots;
 pub mod state;
 pub mod storage;
 pub mod store;

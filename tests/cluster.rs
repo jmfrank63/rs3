@@ -4,6 +4,9 @@
 #[path = "common/acp.rs"]
 mod acp;
 #[cfg(test)]
+#[path = "common/bytes.rs"]
+mod bytes;
+#[cfg(test)]
 #[path = "common/cluster.rs"]
 mod cluster;
 #[cfg(test)]
@@ -1794,5 +1797,208 @@ mod cluster_git {
             "clone-sealed",
             &commit,
         );
+    }
+}
+
+#[cfg(test)]
+mod cluster_snapshots {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use crate::bytes;
+    use crate::cluster::{Cluster, wait_until};
+    use crate::common::TempDir;
+    use rs3::snapshots::checksum;
+
+    fn git(cwd: &Path, args: &[&str]) -> std::process::Output {
+        Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", cwd)
+            .output()
+            .expect("run git")
+    }
+
+    fn ok(cwd: &Path, args: &[&str]) -> String {
+        let out = git(cwd, args);
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn make_bundle(dir: &Path) -> Vec<u8> {
+        let repo = dir.join("snapshot-repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        ok(&repo, &["init", "-q", "-b", "main", "."]);
+        ok(&repo, &["config", "user.email", "test@example.com"]);
+        ok(&repo, &["config", "user.name", "Test"]);
+        std::fs::write(repo.join("notes.txt"), "cluster snapshot\n").unwrap();
+        ok(&repo, &["add", "."]);
+        ok(&repo, &["commit", "-q", "-m", "first"]);
+        let bundle_path = dir.join("cluster-work.bundle");
+        ok(
+            &repo,
+            &["bundle", "create", bundle_path.to_str().unwrap(), "--all"],
+        );
+        std::fs::read(&bundle_path).unwrap()
+    }
+
+    fn value(status: u16, body: &[u8], expected: u16) -> Value {
+        assert_eq!(status, expected, "body: {}", String::from_utf8_lossy(body));
+        serde_json::from_slice(body).unwrap_or_else(|e| {
+            panic!("bad JSON {e}: {}", String::from_utf8_lossy(body));
+        })
+    }
+
+    #[test]
+    fn snapshots_replicate_through_every_node_and_survive_leader_loss() {
+        let source = TempDir::new("cluster-snapshots-source");
+        let bundle = make_bundle(&source.0);
+        let meta = json!({
+            "name": "work",
+            "size": bundle.len(),
+            "checksum": checksum(&bundle),
+        });
+        let mut cluster = Cluster::start("cluster-snapshots-failover", 3);
+        let leader = cluster.leader();
+        let follower = (leader + 1) % 3;
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[follower],
+            "PUT",
+            "/v2/snapshots/work",
+            &bundle,
+        );
+        assert_eq!(value(status, &body, 200), meta);
+        for node in 0..3 {
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "GET", "/v2/snapshots/work", b"");
+            assert_eq!(value(status, &body, 200), meta, "node {node}");
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "GET", "/v2/snapshots/work/bundle", b"");
+            assert_eq!(status, 200, "node {node}");
+            assert_eq!(body, bundle, "node {node}");
+        }
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[follower],
+            "PUT",
+            "/v2/snapshots/second",
+            &bundle,
+        );
+        assert_eq!(value(status, &body, 200)["name"], "second");
+        let other = b"# v2 git bundle\n0123456789abcdef0123456789abcdef01234567 HEAD\n\nOTHER";
+        let (status, body) =
+            bytes::request_bytes(cluster.ports[follower], "PUT", "/v2/snapshots/work", other);
+        assert_eq!(value(status, &body, 409)["error"], "snapshot_exists");
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[follower],
+            "DELETE",
+            "/v2/snapshots/missing",
+            b"",
+        );
+        assert_eq!(value(status, &body, 404)["error"], "not_found");
+
+        let killed = cluster.leader();
+        cluster.kill(killed);
+        let survivor = (killed + 1) % 3;
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[survivor],
+            "PUT",
+            "/v2/snapshots/after-kill",
+            &bundle,
+        );
+        assert_eq!(value(status, &body, 200)["name"], "after-kill");
+        for node in 0..3 {
+            if node == killed {
+                continue;
+            }
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "GET", "/v2/snapshots", b"");
+            let listed = value(status, &body, 200);
+            let names: Vec<&str> = listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, vec!["after-kill", "second", "work"], "node {node}");
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "GET", "/v2/snapshots/work/bundle", b"");
+            assert_eq!(status, 200, "node {node}");
+            assert_eq!(body, bundle, "node {node}");
+        }
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[survivor],
+            "DELETE",
+            "/v2/snapshots/second",
+            b"",
+        );
+        assert_eq!(value(status, &body, 200)["name"], "second");
+        for node in 0..3 {
+            if node == killed {
+                continue;
+            }
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "DELETE", "/v2/snapshots/second", b"");
+            assert_eq!(value(status, &body, 404)["error"], "not_found");
+            let (status, body) =
+                bytes::request_bytes(cluster.ports[node], "GET", "/v2/snapshots/second", b"");
+            assert_eq!(value(status, &body, 404)["error"], "not_found");
+        }
+    }
+
+    #[test]
+    fn a_node_restarted_from_an_empty_directory_gets_its_snapshots_from_a_snapshot() {
+        let source = TempDir::new("cluster-snapshots-catchup-source");
+        let bundle = make_bundle(&source.0);
+        let meta = json!({
+            "name": "work",
+            "size": bundle.len(),
+            "checksum": checksum(&bundle),
+        });
+        let mut cluster = Cluster::start("cluster-snapshots-catchup", 3);
+        let (status, body) =
+            bytes::request_bytes(cluster.ports[0], "PUT", "/v2/snapshots/work", &bundle);
+        assert_eq!(value(status, &body, 200), meta);
+        for n in 0..130 {
+            let reply = cluster.request_when_available(
+                0,
+                "POST",
+                "/insert",
+                &format!(r#"{{"late{n}":"v"}}"#),
+            );
+            assert!(!reply.contains("error"), "{reply}");
+        }
+        let victim = (cluster.leader() + 1) % 3;
+        cluster.kill(victim);
+        let node = format!("node{}.db", victim + 1);
+        std::fs::remove_file(cluster.dir.0.join(&node)).unwrap();
+        let _ = std::fs::remove_dir_all(cluster.dir.0.join(format!("{node}.fragments")));
+        cluster.restart(victim);
+        let restored = wait_until(
+            "the restarted node to serve the snapshot",
+            Duration::from_secs(30),
+            || {
+                let (status, body) =
+                    bytes::request_bytes(cluster.ports[victim], "GET", "/v2/snapshots/work", b"");
+                (status == 200).then_some(body)
+            },
+        );
+        assert_eq!(value(200, &restored, 200), meta);
+        let (status, body) = bytes::request_bytes(
+            cluster.ports[victim],
+            "GET",
+            "/v2/snapshots/work/bundle",
+            b"",
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body, bundle);
     }
 }

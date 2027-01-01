@@ -27,6 +27,7 @@ use crate::lease::{self, Fence};
 use crate::model::{Candle, Engine, FakeModel, Generation, Model, TEMPERATURE, TOP_P, final_text};
 use crate::raft::{Node, seal as sealing};
 use crate::sessions::{self, SESSIONS, Turn, TurnOutcome};
+use crate::snapshots;
 use crate::store::{Command, GoalEvent, Response, Store};
 use crate::{checker, sandbox};
 
@@ -893,6 +894,81 @@ impl Goals {
     /// The compressed loose object `id` of `repository`, or `None` when absent.
     pub fn git_object(&self, repository: &str, id: &str) -> Result<Option<Vec<u8>>, JournalError> {
         git::object(&self.0.db, repository, id)
+    }
+
+    /// Store snapshot `name` with the validated `bundle`: identical bytes are idempotent and
+    /// different bytes under an existing name are a conflict.
+    pub fn snapshot_put(
+        &self,
+        name: &str,
+        bundle: &[u8],
+    ) -> Result<snapshots::PutOutcome, JournalError> {
+        if self.0.me.is_some() {
+            let encoded = snapshots::encode_bundle(bundle);
+            return match self.propose(Command::PutSnapshot {
+                name: name.to_owned(),
+                bundle: encoded,
+            })? {
+                Response::SnapshotStored(meta) => Ok(snapshots::PutOutcome::Stored(meta)),
+                Response::Refused(code) if code == "snapshot_exists" => {
+                    Ok(snapshots::PutOutcome::Conflict)
+                }
+                other => Err(JournalError::Storage(format!(
+                    "unexpected answer: {other:?}"
+                ))),
+            };
+        }
+        let txn = self.0.db.begin_write().map_err(storage)?;
+        match snapshots::put_in(&txn, name, bundle)? {
+            snapshots::PutOutcome::Stored(meta) => {
+                txn.commit().map_err(storage)?;
+                Ok(snapshots::PutOutcome::Stored(meta))
+            }
+            snapshots::PutOutcome::Conflict => Ok(snapshots::PutOutcome::Conflict),
+        }
+    }
+
+    /// Remove snapshot `name`.
+    pub fn snapshot_remove(&self, name: &str) -> Result<snapshots::RemoveOutcome, JournalError> {
+        if self.0.me.is_some() {
+            return match self.propose(Command::RemoveSnapshot {
+                name: name.to_owned(),
+            })? {
+                Response::SnapshotRemoved(meta) => Ok(snapshots::RemoveOutcome::Removed(meta)),
+                Response::Refused(code) if code == "not_found" => {
+                    Ok(snapshots::RemoveOutcome::Missing)
+                }
+                other => Err(JournalError::Storage(format!(
+                    "unexpected answer: {other:?}"
+                ))),
+            };
+        }
+        let txn = self.0.db.begin_write().map_err(storage)?;
+        match snapshots::remove_in(&txn, name)? {
+            Some(meta) => {
+                txn.commit().map_err(storage)?;
+                Ok(snapshots::RemoveOutcome::Removed(meta))
+            }
+            None => Ok(snapshots::RemoveOutcome::Missing),
+        }
+    }
+
+    /// Metadata of snapshot `name`, or `None` when absent.
+    pub fn snapshot_meta(
+        &self,
+        name: &str,
+    ) -> Result<Option<snapshots::SnapshotMeta>, JournalError> {
+        snapshots::meta(&self.0.db, name)
+    }
+
+    /// Bundle bytes of snapshot `name`, or `None` when absent.
+    pub fn snapshot_bundle(&self, name: &str) -> Result<Option<Vec<u8>>, JournalError> {
+        snapshots::bundle(&self.0.db, name)
+    }
+
+    /// Every snapshot's metadata, sorted by name.
+    pub fn snapshot_list(&self) -> Result<Vec<snapshots::SnapshotMeta>, JournalError> {
+        snapshots::list(&self.0.db)
     }
 
     /// The text of a generation's committed tokens, or `None` when this node lacks its model.

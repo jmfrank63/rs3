@@ -101,28 +101,28 @@
     {
       "number": "20",
       "name": "Snapshot storage, commands and Raft image",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "21",
       "name": "/v2/snapshots HTTP API, validation and limits",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "22",
       "name": "Git restore, replication, failover and snapshot catch-up",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "23",
       "name": "Documentation and regression checks",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
     "command": "/gsd-discuss-phase",
     "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "reason": "Project initialized \u2014 plan your first phase"
   },
-  "updated_at": "2027-01-01T20:35:00.000Z"
+  "updated_at": "2027-01-01T21:35:00.000Z"
 }

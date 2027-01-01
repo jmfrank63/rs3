@@ -16,8 +16,10 @@
 //! still commit; check before retrying)
 //! and `internal` (500, fixed message `internal error`; details go to stderr).
 //! An unknown goal answers `not_found` (404, `goal not found: {id}`), and so does an unknown session
-//! (`session not found: {id}`); so does a `/run` turn whose key holds no script (`script not found: {prompt}`). `turn_conflict` (409) refuses a turn that skips ahead or changes the
-//! prompt it was started with.
+//! (`session not found: {id}`), an unknown snapshot (`snapshot not found: {name}`), or a `/run` turn
+//! whose key holds no script (`script not found: {prompt}`). `turn_conflict` (409) refuses a turn
+//! that skips ahead or changes the prompt it was started with; `snapshot_exists` (409) refuses a
+//! different bundle under an existing snapshot name.
 use actix_web::{HttpResponse, ResponseError, http::StatusCode};
 
 use crate::journal::JournalError;
@@ -60,6 +62,12 @@ pub enum ApiError {
     /// No session has this id (as given in the path).
     #[error("session not found: {0}")]
     SessionNotFound(String),
+    /// No snapshot has this name.
+    #[error("snapshot not found: {0}")]
+    SnapshotNotFound(String),
+    /// A snapshot already exists under this name with different bytes.
+    #[error("snapshot already exists: {0}")]
+    SnapshotExists(String),
     /// A `/run` turn names a key that holds no script (carries the prompt).
     #[error("script not found: {0}")]
     ScriptNotFound(String),
@@ -177,8 +185,10 @@ impl ApiError {
             ApiError::OutcomeUnknown => "outcome_unknown",
             ApiError::GoalNotFound(_)
             | ApiError::SessionNotFound(_)
+            | ApiError::SnapshotNotFound(_)
             | ApiError::ScriptNotFound(_) => "not_found",
             ApiError::TurnConflict => "turn_conflict",
+            ApiError::SnapshotExists(_) => "snapshot_exists",
         }
     }
 }
@@ -224,8 +234,9 @@ impl ResponseError for ApiError {
             | ApiError::OutcomeUnknown => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::GoalNotFound(_)
             | ApiError::SessionNotFound(_)
+            | ApiError::SnapshotNotFound(_)
             | ApiError::ScriptNotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::TurnConflict => StatusCode::CONFLICT,
+            ApiError::TurnConflict | ApiError::SnapshotExists(_) => StatusCode::CONFLICT,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
