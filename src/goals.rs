@@ -210,6 +210,23 @@ fn code_seed(records: &[Record]) -> u64 {
     }
 }
 
+/// Add the committed `commit` and `repository` fields to a coding goal's view.
+fn code_with_commit(records: &[Record], mut view: serde_json::Value) -> serde_json::Value {
+    let committed = records.iter().rev().find_map(|record| match record {
+        Record::CommitResult { repository, commit } => Some((repository.clone(), commit.clone())),
+        _ => None,
+    });
+    if let Some(fields) = view.as_object_mut() {
+        let (commit, repository) = match committed {
+            Some((repository, commit)) => (commit.into(), format!("/git/{repository}").into()),
+            None => (serde_json::Value::Null, serde_json::Value::Null),
+        };
+        fields.insert("commit".into(), commit);
+        fields.insert("repository".into(), repository);
+    }
+    view
+}
+
 /// The start record of a fake-model generation from `seed` and `prompt`.
 pub(crate) fn inference_start(seed: u64, prompt: &str) -> Record {
     Record::InferenceStart {
@@ -829,25 +846,8 @@ impl Goals {
         };
         let progress = records.len() > 1;
         let cancelled = matches!(records.last(), Some(Record::Cancelled));
-        let code = code::view(&records, &|t| self.decode_reply(t)).map(|mut view| {
-            let committed = records.iter().rev().find_map(|record| match record {
-                Record::CommitResult { repository, commit } => {
-                    Some((repository.clone(), commit.clone()))
-                }
-                _ => None,
-            });
-            if let Some(fields) = view.as_object_mut() {
-                let (commit, repository) = match committed {
-                    Some((repository, commit)) => {
-                        (commit.into(), format!("/git/{repository}").into())
-                    }
-                    None => (serde_json::Value::Null, serde_json::Value::Null),
-                };
-                fields.insert("commit".into(), commit);
-                fields.insert("repository".into(), repository);
-            }
-            view
-        });
+        let code = code::view(&records, &|t| self.decode_reply(t))
+            .map(|view| code_with_commit(&records, view));
         let (status, error, output, reason) = match records.last() {
             Some(Record::CodeEnd { outcome }) if outcome == "commit_conflict" => {
                 ("failed", Some("commit_conflict"), None, None)
@@ -2352,6 +2352,76 @@ mod tests {
             assert_eq!(step(&goals, &goal, &fence), Ok(true));
             assert_eq!(status(&goals, id), before);
         }
+    }
+
+    #[test]
+    fn a_passing_coding_goal_commits_in_process_and_reports_its_repository() {
+        let dir = TempDir::new();
+        let goals = goals_at(&dir.path().join("db"));
+        let passing = serde_json::json!({
+            "explanation": "x",
+            "files": {"a.ts": "function add(a: number, b: number): number { return a + b; }\ntest(\"adds\", () => { expect(add(1, 2)).toEqual(3); });"}
+        })
+        .to_string();
+        goals.set_engine(Engine::Replay {
+            replies: Arc::new(vec![passing]),
+            hash: "h".into(),
+        });
+        let start = goals
+            .code_start(CodeSpec {
+                task: "write add".into(),
+                spec: "add".into(),
+                max_iterations: 2,
+                budget: 2048,
+                seed: 0,
+            })
+            .unwrap();
+        let id = goals.create_from(0, 2048, &start).unwrap();
+        drain(&goals);
+        let goal = status(&goals, id);
+        assert_eq!(goal.status, "done");
+        let code = goal.code.unwrap();
+        assert_eq!(code["outcome"], "success", "{code}");
+        assert_eq!(code["repository"], format!("/git/goal-{id}"));
+        assert_eq!(code["commit"].as_str().unwrap().len(), 40);
+    }
+
+    #[test]
+    fn a_conflicting_ref_fails_an_in_process_coding_goal() {
+        let dir = TempDir::new();
+        let db = open(&dir.path().join("db")).unwrap();
+        let goals = Goals::open(db.clone(), FAST).unwrap();
+        let other = git::build(1, "other", &[("a.ts".into(), "x".into())]).unwrap();
+        let txn = db.begin_write().unwrap();
+        git::write_in(&txn, &other.repository, &other.commit, &other.objects).unwrap();
+        txn.commit().unwrap();
+        let passing = serde_json::json!({
+            "explanation": "x",
+            "files": {"a.ts": "function add(a: number, b: number): number { return a + b; }\ntest(\"adds\", () => { expect(add(1, 2)).toEqual(3); });"}
+        })
+        .to_string();
+        goals.set_engine(Engine::Replay {
+            replies: Arc::new(vec![passing]),
+            hash: "h".into(),
+        });
+        let start = goals
+            .code_start(CodeSpec {
+                task: "write add".into(),
+                spec: "add".into(),
+                max_iterations: 1,
+                budget: 2048,
+                seed: 0,
+            })
+            .unwrap();
+        let id = goals.create_from(0, 2048, &start).unwrap();
+        drain(&goals);
+        let goal = status(&goals, id);
+        assert_eq!(goal.status, "failed");
+        assert_eq!(goal.error, Some("commit_conflict"));
+        let code = goal.code.unwrap();
+        assert_eq!(code["outcome"], "commit_conflict");
+        assert!(code["commit"].is_null());
+        assert!(code["repository"].is_null());
     }
 
     #[test]
