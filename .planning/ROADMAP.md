@@ -4,7 +4,7 @@
 
 - ✅ **v0.2 rs3 toolchain modernization**: Phases 1-6 (shipped 2026-10-21, override closeout with human UAT pending for phases 2 and 6). Archive: [milestones/v0.2-ROADMAP.md](milestones/v0.2-ROADMAP.md)
 - ✅ **v0.3 M007 Git-backed coding goals**: Phases 7-11 (shipped 2027-01-01)
-- 🔄 **v0.4 M008 JS runtime hardening**: Phases 12-15 (in progress)
+- ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
 
 ## Phases
 
@@ -93,16 +93,16 @@ goals, and all existing behaviour is unchanged.
   3. `Readme.md` documents coding-goal commits and `git clone`, `docs/distributed-design.md` records step 8, and text goals, script goals, sessions, ACP streaming and `session/load` replay pass unchanged.
 **Plans**: TBD
 
-### 🔄 v0.4 M008 JS runtime hardening (In progress)
+### ✅ v0.4 M008 JS runtime hardening (Shipped: 2027-01-01)
 
 **Milestone Goal:** A misbehaving script or a burst of PATCH requests can no longer abort or pin the
 JS pool: every runtime has a V8 heap limit, a client disconnect cancels its PATCH job, and a full
 job queue answers 503 `js_busy` immediately.
 
-- [ ] Phase 12: V8 heap limit and `js_heap_limit`
-- [ ] Phase 13: Client-disconnect cancellation of PATCH jobs
-- [ ] Phase 14: Fail-fast bounded queue and `js_busy`
-- [ ] Phase 15: Docs, release smoke and regression checks
+- [x] Phase 12: V8 heap limit and `js_heap_limit` — completed 2027-01-01
+- [x] Phase 13: Client-disconnect cancellation of PATCH jobs — completed 2027-01-01
+- [x] Phase 14: Fail-fast bounded queue and `js_busy` — completed 2027-01-01
+- [x] Phase 15: Docs, release smoke and regression checks — completed 2027-01-01
 
 #### Phase 12: V8 heap limit and `js_heap_limit`
 
@@ -167,7 +167,7 @@ unchanged.
 | 9. Journaled commit intent and result | v0.3 | 0/0 | Complete | 2027-01-01 |
 | 10. Cluster replication, failover, sealing and read-only enforcement | v0.3 | 0/0 | Complete | 2027-01-01 |
 | 11. File-name safety, smoke, docs and regression checks | v0.3 | 0/0 | Complete | 2027-01-01 |
-| 12. V8 heap limit and `js_heap_limit` | v0.4 | 0/0 | Pending | - |
-| 13. Client-disconnect cancellation of PATCH jobs | v0.4 | 0/0 | Pending | - |
-| 14. Fail-fast bounded queue and `js_busy` | v0.4 | 0/0 | Pending | - |
-| 15. Docs, release smoke and regression checks | v0.4 | 0/0 | Pending | - |
+| 12. V8 heap limit and `js_heap_limit` | v0.4 | 0/0 | Complete | 2027-01-01 |
+| 13. Client-disconnect cancellation of PATCH jobs | v0.4 | 0/0 | Complete | 2027-01-01 |
+| 14. Fail-fast bounded queue and `js_busy` | v0.4 | 0/0 | Complete | 2027-01-01 |
+| 15. Docs, release smoke and regression checks | v0.4 | 0/0 | Complete | 2027-01-01 |

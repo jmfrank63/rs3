@@ -10,21 +10,21 @@ Requirements for milestone v0.4 (M008: JS runtime hardening), from the brief
 
 ### Heap limit
 
-- [ ] **JSHD-01**: Every script runtime (top-level and nested) has a V8 heap limit (default 64 MiB, clamped to at least 8 MiB, set in code); a script that exceeds it stops with 422 `js_heap_limit` and the server process survives, script goals fail with `js_heap_limit`, and precedence is host fault > timeout > heap limit > depth limit > script error
+- [x] **JSHD-01**: Every script runtime (top-level and nested) has a V8 heap limit (default 64 MiB, clamped to at least 8 MiB, set in code); a script that exceeds it stops with 422 `js_heap_limit` and the server process survives, script goals fail with `js_heap_limit`, and precedence is host fault > timeout > heap limit > depth limit > script error
 
 ### Client disconnect
 
-- [ ] **JSHD-02**: A client disconnect cancels its PATCH job whether queued (never starts) or running (scripts and nested runtimes stop promptly and the worker is freed); writes committed before the stop stay, cancellation is not logged as timeout or script error, and script goals are unaffected
+- [x] **JSHD-02**: A client disconnect cancels its PATCH job whether queued (never starts) or running (scripts and nested runtimes stop promptly and the worker is freed); writes committed before the stop stay, cancellation is not logged as timeout or script error, and script goals are unaffected
 
 ### Bounded queue
 
-- [ ] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately without running a script or writing, a non-full queue still waits and runs, queue time does not count toward timeout, and script goals never fail for a full queue
+- [x] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately without running a script or writing, a non-full queue still waits and runs, queue time does not count toward timeout, and script goals never fail for a full queue
 
 ### Delivery and regression
 
-- [ ] **SMOKE-01**: `scripts/ci-smoke.sh` checks that a heap-exhausting PATCH answers 422 `js_heap_limit` and the server process survives and still answers
-- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit and `js_heap_limit`, disconnect cancellation and `js_busy`, and the deployment sizing notes stay accurate
-- [ ] **REG-01**: Existing seven ops, depth limit, timeout, script goals and replay, cluster PATCH/script goals, sessions and ACP streaming behave unchanged
+- [x] **SMOKE-01**: `scripts/ci-smoke.sh` checks that a heap-exhausting PATCH answers 422 `js_heap_limit` and the server process survives and still answers
+- [x] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit and `js_heap_limit`, disconnect cancellation and `js_busy`, and the deployment sizing notes stay accurate
+- [x] **REG-01**: Existing seven ops, depth limit, timeout, script goals and replay, cluster PATCH/script goals, sessions and ACP streaming behave unchanged
 
 ## v2 Requirements
 
@@ -64,12 +64,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| JSHD-01 | Phase 12 | Pending |
-| JSHD-02 | Phase 13 | Pending |
-| JSHD-03 | Phase 14 | Pending |
-| SMOKE-01 | Phase 15 | Pending |
-| DOCS-01 | Phase 15 | Pending |
-| REG-01 | Phase 15 | Pending |
+| JSHD-01 | Phase 12 | Complete |
+| JSHD-02 | Phase 13 | Complete |
+| JSHD-03 | Phase 14 | Complete |
+| SMOKE-01 | Phase 15 | Complete |
+| DOCS-01 | Phase 15 | Complete |
+| REG-01 | Phase 15 | Complete |
 
 **Coverage:**
 - v1 requirements: 6 total

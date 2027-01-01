@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v0.4
 milestone_name: M008 JS runtime hardening
-status: planning
+status: Milestone v0.4 complete
 last_updated: "2027-01-01T12:29:04.763Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 4
   total_plans: 0
   completed_plans: 0
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-01)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Phase 12 — V8 heap limit and `js_heap_limit`.
+**Current focus:** Milestone v0.4 M008 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: 12 of 15 (V8 heap limit and `js_heap_limit`)
+Phase: Milestone v0.4 complete
 Plan: —
-Status: Ready to plan
-Last activity: 2027-01-01 — Milestone v0.4 started; roadmap created (4 phases, 6 requirements)
+Status: Awaiting next milestone
+Last activity: 2027-01-01 — Milestone v0.4 completed (phases 12–15, 6 requirements)
 
 ## Performance Metrics
 

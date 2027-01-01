@@ -22,14 +22,14 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.4 M008 JS runtime hardening: in progress.** The v0.2 toolchain modernization shipped on
+**v0.4 M008 JS runtime hardening: shipped 2027-01-01.** The v0.2 toolchain modernization shipped on
 2026-10-21 and v0.3 M007 (git-backed coding goals) shipped on 2027-01-01. Since v0.2, milestones
 M002–M007 completed build-order steps 2–8 of `docs/distributed-design.md`: Raft clustering,
 Reed-Solomon sealing, the T3 Code ACP adapter, a real local model with durable thinking, the coding
 loop as a durable goal and deterministic git-backed coding goals. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.4 M008 JS runtime hardening
+## Current Milestone: v0.4 M008 JS runtime hardening (shipped 2027-01-01)
 
 **Goal:** A misbehaving script or a burst of PATCH requests can no longer abort or pin the JS pool:
 every runtime has a V8 heap limit, a client disconnect cancels its PATCH job, and a full job queue
@@ -100,12 +100,12 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **JSHD-01**: Every script runtime has a V8 heap limit and stops with 422 `js_heap_limit` instead of aborting the node
-- [ ] **JSHD-02**: A client disconnect cancels its PATCH job, queued or running, promptly and without touching the store further
-- [ ] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately, and script goals retry without failing
-- [ ] **SMOKE-01**: `scripts/ci-smoke.sh` checks that the release binary survives a heap-exhausting PATCH
-- [ ] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit, disconnect cancel and `js_busy`
-- [ ] **REG-01**: Existing JS ops, limits, script goals, replay, cluster and ACP behaviour are unchanged
+- [x] **JSHD-01**: Every script runtime has a V8 heap limit and stops with 422 `js_heap_limit` instead of aborting the node
+- [x] **JSHD-02**: A client disconnect cancels its PATCH job, queued or running, promptly and without touching the store further
+- [x] **JSHD-03**: A full JS queue answers 503 `js_busy` immediately, and script goals retry without failing
+- [x] **SMOKE-01**: `scripts/ci-smoke.sh` checks that the release binary survives a heap-exhausting PATCH
+- [x] **DOCS-01**: `Readme.md` and `docs/js-ops.md` document the heap limit, disconnect cancel and `js_busy`
+- [x] **REG-01**: Existing JS ops, limits, script goals, replay, cluster and ACP behaviour are unchanged
 
 ### Out of Scope
 
@@ -197,4 +197,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after starting milestone v0.4 M008 JS runtime hardening*
+*Last updated: 2027-01-01 after completing milestone v0.4 M008 JS runtime hardening*

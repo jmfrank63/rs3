@@ -57,6 +57,26 @@
       "number": "11",
       "name": "File-name safety, smoke, docs and regression checks",
       "status": "complete"
+    },
+    {
+      "number": "12",
+      "name": "V8 heap limit and js_heap_limit",
+      "status": "complete"
+    },
+    {
+      "number": "13",
+      "name": "Client-disconnect cancellation of PATCH jobs",
+      "status": "complete"
+    },
+    {
+      "number": "14",
+      "name": "Fail-fast bounded queue and js_busy",
+      "status": "complete"
+    },
+    {
+      "number": "15",
+      "name": "Docs, release smoke and regression checks",
+      "status": "complete"
     }
   ],
   "next": {
