@@ -163,15 +163,13 @@ impl ApiError {
     /// The machine-readable code placed in the `error` field.
     pub fn code(&self) -> &'static str {
         match self {
-            ApiError::Store(StoreError::NotFound(_)) => "not_found",
-            ApiError::Store(StoreError::MalformedJson(_)) => "malformed_json",
-            ApiError::Store(StoreError::InvalidInput(_)) => "invalid_input",
-            ApiError::Store(StoreError::Storage(_)) | ApiError::Internal => "internal",
-            ApiError::JsError(_) => "js_error",
-            ApiError::JsDepthLimit(_) => "js_depth_limit",
-            ApiError::JsTimeout(_) => "js_timeout",
-            ApiError::JsHeapLimit(_) => "js_heap_limit",
-            ApiError::JsBusy(_) => "js_busy",
+            ApiError::Store(e) => store_code(e),
+            ApiError::Internal => "internal",
+            ApiError::JsError(_)
+            | ApiError::JsDepthLimit(_)
+            | ApiError::JsTimeout(_)
+            | ApiError::JsHeapLimit(_)
+            | ApiError::JsBusy(_) => js_code(self),
             ApiError::GoalsUnavailable => "goals_unavailable",
             ApiError::Unavailable => "unavailable",
             ApiError::FragmentsUnavailable => "fragments_unavailable",
@@ -182,6 +180,28 @@ impl ApiError {
             | ApiError::ScriptNotFound(_) => "not_found",
             ApiError::TurnConflict => "turn_conflict",
         }
+    }
+}
+
+/// The code of a client-visible store error.
+fn store_code(e: &StoreError) -> &'static str {
+    match e {
+        StoreError::NotFound(_) => "not_found",
+        StoreError::MalformedJson(_) => "malformed_json",
+        StoreError::InvalidInput(_) => "invalid_input",
+        StoreError::Storage(_) => "internal",
+    }
+}
+
+/// The code of a JavaScript execution error.
+fn js_code(e: &ApiError) -> &'static str {
+    match e {
+        ApiError::JsError(_) => "js_error",
+        ApiError::JsDepthLimit(_) => "js_depth_limit",
+        ApiError::JsTimeout(_) => "js_timeout",
+        ApiError::JsHeapLimit(_) => "js_heap_limit",
+        ApiError::JsBusy(_) => "js_busy",
+        _ => "internal",
     }
 }
 
