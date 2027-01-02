@@ -8,6 +8,7 @@
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
 - ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
+- 🔄 **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (in progress)
 
 ## Phases
 
@@ -317,6 +318,53 @@ behaviour stays unchanged when no token is configured.
   3. Existing route, JS, snapshot, git, goal, session, cluster and ACP tests pass with the token unset; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
+### 🔄 v0.8 M012 TypeScript execution via tsc-rs (In progress)
+
+**Milestone Goal:** rs3 executes TypeScript stored in its key/value store through
+`PATCH /v2/typescript/{key}`: the embedded tsc-rs checker type-checks and transpiles the stored
+value, and the emitted JavaScript runs on the existing JS pool with the same store ops, `rs3`
+facade, limits and cluster semantics as JavaScript PATCH.
+
+- [ ] Phase 27: TypeScript compilation through the embedded checker
+- [ ] Phase 28: `PATCH /v2/typescript/{key}` execution and error contract
+- [ ] Phase 29: Documentation and regression checks
+
+#### Phase 27: TypeScript compilation through the embedded checker
+
+**Goal**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict
+ES2022 with script globals for `console` and the typed `rs3` facade, refusing execution on any
+diagnostic.
+**Depends on**: Phase 26 (v0.7 archive)
+**Requirements**: [TS-01]
+**Success Criteria** (what must be TRUE):
+  1. Compiling one source reuses the held wasmtime checker, `CHECKER.RECYCLE_AFTER`, `CHECKER.PATH`, `CHECKER.CACHE`, `stats()` and the existing trap handling; clean sources emit JavaScript and any diagnostic returns sorted diagnostics without running anything.
+  2. Script compilation uses only the `console` and typed `rs3` facade declarations, keeps `test`/`expect`/`assert` out of PATCH scripts, keeps coding-goal `check` unchanged, and maps a checker host fault to 500 `internal` without leaking host details.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 28: `PATCH /v2/typescript/{key}` execution and error contract
+
+**Goal**: Clients can compile and run stored TypeScript over `PATCH /v2/typescript/{key}` with
+`typescript_error` diagnostics, existing JS PATCH limits and cluster semantics, and bearer-token
+protection.
+**Depends on**: Phase 27
+**Requirements**: [TS-02, TS-03]
+**Success Criteria** (what must be TRUE):
+  1. `PATCH /v2/typescript/{key}` reads behind the read barrier, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path.
+  2. The script sees the five store ops, `rs3` facade and `console`, has no new sandbox capabilities, and keeps Promise/async, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout`, `js_busy`, key-chain depth counting and cluster read-barrier/Raft semantics, including after a leader kill.
+  3. The route inherits bearer-token auth and request logging, refusal leaks no source or token, and `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 29: Documentation and regression checks
+
+**Goal**: Docs cover TypeScript PATCH and all existing behaviour remains unchanged.
+**Depends on**: Phase 28
+**Requirements**: [DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `Readme.md` documents `PATCH /v2/typescript/{key}`, strict ES2022 script rules, typed globals, response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation with erased types and the same ops, facade, limits and sandbox.
+  2. Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -347,3 +395,6 @@ behaviour stays unchanged when no token is configured.
 | 24. Token configuration and HTTP bearer boundary | v0.7 | 0/0 | Complete | 2027-01-02 |
 | 25. Raft peer authentication and protected cluster | v0.7 | 0/0 | Complete | 2027-01-02 |
 | 26. ACP token client, documentation and regression | v0.7 | 0/0 | Complete | 2027-01-02 |
+| 27. TypeScript compilation through the embedded checker | v0.8 | 0/0 | Pending | - |
+| 28. `PATCH /v2/typescript/{key}` execution and error contract | v0.8 | 0/0 | Pending | - |
+| 29. Documentation and regression checks | v0.8 | 0/0 | Pending | - |
