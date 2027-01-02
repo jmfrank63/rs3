@@ -101,11 +101,12 @@ Facts checked in [pingdotgg/t3os](https://github.com/pingdotgg/t3os) on 2027-01-
 
 **Important caveats:**
 
-- **No network security:** the HTTP and Raft surfaces have no authentication and no TLS, and the
-  default bind is `127.0.0.1`. On a t3os box every agent has root, and the firewall trusts the LAN/
-  tailnet. A multi-box rs3 cluster therefore needs a tailnet-only/authenticated deployment or TLS/
-  auth work **before** any fleet-wide rollout; fencing and the action log protect against stale
-  owners, not attackers.
+- **No network security:** the HTTP and Raft surfaces still have no TLS and no per-user accounts,
+  and the default bind is `127.0.0.1`. M011 adds an optional shared bearer token (`AUTH.TOKEN`)
+  across HTTP, Raft and the ACP client, but TLS, accounts and token rotation stay out of scope. On a
+  t3os box every agent has root, and the firewall trusts the LAN/tailnet. A multi-box rs3 cluster
+  therefore needs a token, tailnet-only deployment or TLS before any fleet-wide rollout; fencing
+  and the action log protect against stale owners, not attackers.
 - **C dependencies exist:** rs3 already depends on C code (`onig_sys` via `tokenizers`) and the
   prebuilt `v8` crate, which matters for non-Linux targets.
 

@@ -10,6 +10,8 @@ pub fn rs3(port: u16, dir: &Path, db: Option<&Path>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rs3"));
     command
         .env_remove("STORAGE.PATH")
+        .env_remove("AUTH.TOKEN")
+        .env_remove("auth.token")
         .env("SERVER.HOST", "127.0.0.1")
         .env("SERVER.PORT", port.to_string())
         .current_dir(dir)
@@ -33,6 +35,8 @@ pub fn free_port() -> u16 {
 pub struct Server {
     pub child: Child,
     pub port: u16,
+    /// The `Authorization` header the server's `AUTH.TOKEN` environment asks clients to send.
+    authorization: Option<String>,
 }
 
 impl Server {
@@ -75,7 +79,13 @@ impl Server {
             .open(&log)
             .unwrap();
         command.envs(env.iter().copied()).stderr(stderr);
-        Self::spawn(command, port, Duration::from_secs(30), Some(&log))
+        let authorization = env
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("AUTH.TOKEN"))
+            .map(|(_, value)| format!("Bearer {value}"));
+        let mut server = Self::spawn(command, port, Duration::from_secs(30), Some(&log));
+        server.authorization = authorization;
+        server
     }
 
     /// Spawn `command` and wait up to `deadline` for the startup banner; a node that never
@@ -109,7 +119,11 @@ impl Server {
             "got {banner:?}; node stderr:\n{}",
             tail()
         );
-        Self { child, port }
+        Self {
+            child,
+            port,
+            authorization: None,
+        }
     }
 
     /// The response body of one HTTP request.
@@ -119,6 +133,30 @@ impl Server {
 
     /// The status code and response body of one HTTP request.
     pub fn request_status(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+        self.request_status_with_authorization(method, path, body, self.authorization.as_deref())
+    }
+
+    /// The status code and response body of one HTTP request with an explicit `Authorization`
+    /// header (`None` sends no header).
+    pub fn request_status_with_authorization(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        authorization: Option<&str>,
+    ) -> (u16, String) {
+        let (status, _, body) = self.request_raw(method, path, body, authorization);
+        (status, body)
+    }
+
+    /// One raw HTTP request: status, response head and body.
+    pub fn request_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        authorization: Option<&str>,
+    ) -> (u16, String, String) {
         let mut stream = TcpStream::connect_timeout(
             &(std::net::Ipv4Addr::LOCALHOST, self.port).into(),
             Duration::from_secs(15),
@@ -127,9 +165,12 @@ impl Server {
         let bound = Some(Duration::from_secs(15));
         stream.set_read_timeout(bound).unwrap();
         stream.set_write_timeout(bound).unwrap();
+        let auth_header = authorization
+            .map(|value| format!("Authorization: {value}\r\n"))
+            .unwrap_or_default();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: rs3\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: rs3\r\nConnection: close\r\n{auth_header}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -137,7 +178,7 @@ impl Server {
         stream.read_to_string(&mut response).unwrap();
         let (head, body) = response.split_once("\r\n\r\n").unwrap();
         let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-        (status, body.to_owned())
+        (status, head.to_owned(), body.to_owned())
     }
 }
 

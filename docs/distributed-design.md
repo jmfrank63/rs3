@@ -44,6 +44,17 @@ Raft snapshot receives them with the rest of the state. Clients upload with `PUT
 by downloading `/bundle` and running `git clone`. Names, the bundle header and the 512 KiB limit are validated
 before a command is proposed.
 
+## Access boundary
+
+`AUTH.TOKEN` configures one optional shared bearer token of 1 to 256 visible ASCII bytes; unset keeps
+the server open exactly as before. When set, every HTTP route — legacy, `/v2`, snapshots, git, goals,
+sessions, ACP and `/raft/*` — requires `Authorization: Bearer <token>` and otherwise answers 401 JSON
+`unauthorized` with `WWW-Authenticate: Bearer` before any handler or write. The token is compared in
+constant time, validated at startup and never logged. Raft peer calls, fragment downloads and the
+`rs3 acp` client send it, so every node of a protected cluster and the adapter must share the same
+token. TLS, per-user accounts and token rotation are out of scope; the token travels over plaintext
+HTTP and needs a trusted private network or a TLS proxy.
+
 ## Request deadline and no quorum
 
 Every clustered write and read barrier runs under one deadline of about 3 s (`REQUEST_DEADLINE`, D024). Inside

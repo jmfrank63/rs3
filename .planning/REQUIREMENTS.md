@@ -10,18 +10,18 @@ Requirements for milestone v0.7 (M011: Bearer-token access boundary), from the b
 
 ### Token configuration and HTTP boundary
 
-- [ ] **AUTH-01**: `AUTH.TOKEN` is an optional shared token read like the other dotted keys; unset keeps every existing behaviour unchanged, a set token must be 1–256 visible ASCII bytes or startup fails naming `AUTH.TOKEN`, and the token never appears in logs, `Debug`, error bodies or command lines
-- [ ] **AUTH-02**: With a token set, every HTTP route (legacy, `/v2`, snapshots, git, goals, sessions, ACP and Raft) requires `Authorization: Bearer <token>` and otherwise answers 401 JSON `unauthorized` with `WWW-Authenticate: Bearer` before any handler, write or JS job; the correct token keeps the exact existing behaviour
+- [x] **AUTH-01**: `AUTH.TOKEN` is an optional shared token read like the other dotted keys; unset keeps every existing behaviour unchanged, a set token must be 1–256 visible ASCII bytes or startup fails naming `AUTH.TOKEN`, and the token never appears in logs, `Debug`, error bodies or command lines
+- [x] **AUTH-02**: With a token set, every HTTP route (legacy, `/v2`, snapshots, git, goals, sessions, ACP and Raft) requires `Authorization: Bearer <token>` and otherwise answers 401 JSON `unauthorized` with `WWW-Authenticate: Bearer` before any handler, write or JS job; the correct token keeps the exact existing behaviour
 
 ### Cluster and client
 
-- [ ] **AUTH-03**: Raft peer RPCs and fragment downloads send the bearer token, `/raft/*` requires it, and a cluster whose nodes share the token elects, replicates, snapshots, seals and fails over; missing or wrong tokens answer 401 and change nothing
-- [ ] **AUTH-04**: `rs3 acp` reads and validates `AUTH.TOKEN`, sends the bearer header on every node request, and works against a protected node or cluster; an invalid token fails startup and a missing or wrong one is refused with 401
+- [x] **AUTH-03**: Raft peer RPCs and fragment downloads send the bearer token, `/raft/*` requires it, and a cluster whose nodes share the token elects, replicates, snapshots, seals and fails over; missing or wrong tokens answer 401 and change nothing
+- [x] **AUTH-04**: `rs3 acp` reads and validates `AUTH.TOKEN`, sends the bearer header on every node request, and works against a protected node or cluster; an invalid token fails startup and a missing or wrong one is refused with 401
 
 ### Documentation and regression
 
-- [ ] **DOCS-01**: `Readme.md` documents `AUTH.TOKEN` sources, default off, validation, the `Authorization: Bearer` header, the 401 `unauthorized` JSON body and `WWW-Authenticate` header, cluster and ACP use and the plaintext-HTTP warning; `docs/distributed-design.md` records the access boundary
-- [ ] **REG-01**: With `AUTH.TOKEN` unset, existing v0 and `/v2` routes, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing and ACP keep working unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **DOCS-01**: `Readme.md` documents `AUTH.TOKEN` sources, default off, validation, the `Authorization: Bearer` header, the 401 `unauthorized` JSON body and `WWW-Authenticate` header, cluster and ACP use and the plaintext-HTTP warning; `docs/distributed-design.md` records the access boundary
+- [x] **REG-01**: With `AUTH.TOKEN` unset, existing v0 and `/v2` routes, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing and ACP keep working unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -55,12 +55,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 24 | Pending |
-| AUTH-02 | Phase 24 | Pending |
-| AUTH-03 | Phase 25 | Pending |
-| AUTH-04 | Phase 26 | Pending |
-| DOCS-01 | Phase 26 | Pending |
-| REG-01 | Phase 26 | Pending |
+| AUTH-01 | Phase 24 | Complete |
+| AUTH-02 | Phase 24 | Complete |
+| AUTH-03 | Phase 25 | Complete |
+| AUTH-04 | Phase 26 | Complete |
+| DOCS-01 | Phase 26 | Complete |
+| REG-01 | Phase 26 | Complete |
 
 **Coverage:**
 - v1 requirements: 6 total
@@ -69,4 +69,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2027-01-02*
-*Last updated: 2027-01-02 after initial definition*
+*Last updated: 2027-01-02 after completing milestone v0.7 M011*

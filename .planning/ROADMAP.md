@@ -7,7 +7,7 @@
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
-- 🔄 **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (in progress)
+- ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
 
 ## Phases
 
@@ -271,15 +271,15 @@ unchanged.
   2. Existing v0 and `/v2` routes, JS ops/limits, git goals, goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
-### 🔄 v0.7 M011 Bearer-token access boundary (In progress)
+### ✅ v0.7 M011 Bearer-token access boundary (Shipped: 2027-01-02)
 
 **Milestone Goal:** rs3 gets an optional shared bearer token that protects every HTTP route,
 authenticates Raft peer calls and fragment downloads, and is sent by `rs3 acp`, without changing
 behaviour when the token is unset.
 
-- [ ] Phase 24: Token configuration and HTTP bearer boundary
-- [ ] Phase 25: Raft peer authentication and protected cluster
-- [ ] Phase 26: ACP token client, documentation and regression
+- [x] Phase 24: Token configuration and HTTP bearer boundary — completed 2027-01-02
+- [x] Phase 25: Raft peer authentication and protected cluster — completed 2027-01-02
+- [x] Phase 26: ACP token client, documentation and regression — completed 2027-01-02
 
 #### Phase 24: Token configuration and HTTP bearer boundary
 
@@ -344,6 +344,6 @@ behaviour stays unchanged when no token is configured.
 | 21. `/v2/snapshots` HTTP API, validation and limits | v0.6 | 0/0 | Complete | 2027-01-01 |
 | 22. Git restore, replication, failover and snapshot catch-up | v0.6 | 0/0 | Complete | 2027-01-01 |
 | 23. Documentation and regression checks | v0.6 | 0/0 | Complete | 2027-01-01 |
-| 24. Token configuration and HTTP bearer boundary | v0.7 | 0/0 | Pending | - |
-| 25. Raft peer authentication and protected cluster | v0.7 | 0/0 | Pending | - |
-| 26. ACP token client, documentation and regression | v0.7 | 0/0 | Pending | - |
+| 24. Token configuration and HTTP bearer boundary | v0.7 | 0/0 | Complete | 2027-01-02 |
+| 25. Raft peer authentication and protected cluster | v0.7 | 0/0 | Complete | 2027-01-02 |
+| 26. ACP token client, documentation and regression | v0.7 | 0/0 | Complete | 2027-01-02 |

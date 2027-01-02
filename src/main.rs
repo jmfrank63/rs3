@@ -59,6 +59,7 @@ async fn start_cluster(
             snapshot_every: cluster.snapshot_every,
             heartbeat_ms: cluster.heartbeat_ms,
             max_payload_entries: cluster.max_payload_entries,
+            auth_token: settings.auth.token.clone(),
         },
     )
     .await
@@ -127,6 +128,7 @@ async fn run() -> Result<(), String> {
     }
     let host = settings.server.host.clone();
     let port = settings.server.port;
+    let auth_state = rs3::http::auth::AuthState(settings.auth.token.clone());
     // One AppState for the whole process; each worker only clones the closure.
     let cfg = rs3::http::configure(rs3::state::AppState {
         goals,
@@ -136,6 +138,8 @@ async fn run() -> Result<(), String> {
     let raft = cluster.map(|node| rs3::http::raft::configure(web::Data::from(node), fragments));
     let server = HttpServer::new(move || {
         let app = App::new()
+            .app_data(web::Data::new(auth_state.clone()))
+            .wrap(middleware::from_fn(rs3::http::auth::require_token))
             .wrap(middleware::from_fn(rs3::http::log::request_log))
             .configure(cfg.clone());
         match &raft {

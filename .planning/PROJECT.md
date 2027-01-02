@@ -22,15 +22,16 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.7 M011 Bearer-token access boundary: in progress.** The v0.2 toolchain modernization shipped
+**v0.7 M011 Bearer-token access boundary: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
-hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01, and
-v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01. Since v0.2, milestones M002–M010
-completed build-order steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API,
-facade, request logs, release tuning and workspace snapshots. The repository is on Rust 1.99.1 /
+hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
+v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, and v0.7 M011 (bearer-token
+access boundary) shipped on 2027-01-02. Since v0.2, milestones M002–M011 completed build-order
+steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API, facade, request logs,
+release tuning, workspace snapshots and an optional bearer-token access boundary. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.7 M011 Bearer-token access boundary
+## Current Milestone: v0.7 M011 Bearer-token access boundary (shipped 2027-01-02)
 
 **Goal:** rs3 gets an optional shared bearer token that protects every HTTP route, authenticates
 Raft peer calls and fragment downloads, and is sent by the `rs3 acp` client, without changing
@@ -99,12 +100,12 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **AUTH-01**: `AUTH.TOKEN` is an optional shared token validated at startup (1–256 visible ASCII bytes), hidden from logs and `Debug`, and unset keeps behaviour unchanged
-- [ ] **AUTH-02**: With a token set, every HTTP route answers 401 JSON `unauthorized` plus `WWW-Authenticate: Bearer` without the right `Authorization: Bearer` header, before any handler or write
-- [ ] **AUTH-03**: Raft peer calls and fragment downloads send the token; a cluster sharing the token elects, replicates, snapshots, seals and fails over, while missing or wrong tokens answer 401
-- [ ] **AUTH-04**: `rs3 acp` reads `AUTH.TOKEN`, validates it and sends the bearer header to every node
-- [ ] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document the token configuration, header, 401 contract, cluster and ACP use, and the plaintext-HTTP warning
-- [ ] **REG-01**: Without a token every existing route, op, service and ACP behaviour stays unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **AUTH-01**: `AUTH.TOKEN` is an optional shared token validated at startup (1–256 visible ASCII bytes), hidden from logs and `Debug`, and unset keeps behaviour unchanged
+- [x] **AUTH-02**: With a token set, every HTTP route answers 401 JSON `unauthorized` plus `WWW-Authenticate: Bearer` without the right `Authorization: Bearer` header, before any handler or write
+- [x] **AUTH-03**: Raft peer calls and fragment downloads send the token; a cluster sharing the token elects, replicates, snapshots, seals and fails over, while missing or wrong tokens answer 401
+- [x] **AUTH-04**: `rs3 acp` reads `AUTH.TOKEN`, validates it and sends the bearer header to every node
+- [x] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document the token configuration, header, 401 contract, cluster and ACP use, and the plaintext-HTTP warning
+- [x] **REG-01**: Without a token every existing route, op, service and ACP behaviour stays unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -198,4 +199,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after starting milestone v0.7 M011 Bearer-token access boundary*
+*Last updated: 2027-01-02 after completing milestone v0.7 M011 Bearer-token access boundary*
