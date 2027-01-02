@@ -1,6 +1,7 @@
 //! HTTP layer: the route table and its handlers.
 use actix_web::{HttpResponse, Responder, get, patch, web};
 
+use crate::checker::{self, CompileResult, Diagnostic};
 use crate::state::AppState;
 use error::ApiError;
 
@@ -88,6 +89,36 @@ pub(super) async fn run_patch(
         None => state.js.execute(store, key, source).await?,
     };
     Ok(out)
+}
+
+/// Compile one TypeScript script source with the embedded checker. Diagnostics
+/// become 422 `typescript_error`; a checker host fault is logged and becomes
+/// 500 `internal` without leaking host details.
+pub(super) fn compile_typescript(source: &str) -> Result<String, ApiError> {
+    match checker::compile(source) {
+        Ok(CompileResult::Js(script)) => Ok(script),
+        Ok(CompileResult::Diagnostics(diagnostics)) => {
+            Err(ApiError::TypeScriptError(diagnostics_message(&diagnostics)))
+        }
+        Err(error) => {
+            eprintln!("error: checker failure: {error}");
+            Err(ApiError::Internal)
+        }
+    }
+}
+
+/// Format diagnostics as the `typescript_error` message, one entry per diagnostic in order.
+fn diagnostics_message(diagnostics: &[Diagnostic]) -> String {
+    let entries: Vec<String> = diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{}:{}:{} TS{}: {}",
+                d.file, d.line, d.column, d.code, d.message
+            )
+        })
+        .collect();
+    format!("typescript error: {}", entries.join("; "))
 }
 
 #[cfg(test)]

@@ -183,4 +183,31 @@ console.log("typed", p.x * p.y);
             "{parsed}"
         );
     }
+
+    #[test]
+    fn a_broken_checker_module_answers_500_internal_for_patch_and_goal() {
+        let dir = TempDir::new("ts-checker-fault");
+        let bad = dir.0.join("bad.wasm");
+        std::fs::write(&bad, b"not a wasm module").unwrap();
+        let db = dir.0.join("rs3.db");
+        let env = [("CHECKER.PATH", bad.to_str().unwrap())];
+        let server = Server::start(&dir.0, Some(&db), &env);
+        insert(&server, "ts", r#"const n: number = 1; n"#);
+        let (status, body) = patch_ts(&server, "ts");
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(
+            parse(&body),
+            json!({"error": "internal", "message": "internal error"})
+        );
+        let (status, body) =
+            server.request_status("POST", "/goals", r#"{"priority":0,"typescript":"ts"}"#);
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(
+            parse(&body),
+            json!({"error": "internal", "message": "internal error"})
+        );
+        let (status, body) = server.request_status("GET", "/goals/1", "");
+        assert_eq!(status, 404, "{body}");
+        assert_eq!(parse(&body)["error"], "not_found");
+    }
 }

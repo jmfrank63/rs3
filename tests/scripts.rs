@@ -268,4 +268,47 @@ mod tests {
         assert_eq!(value(&server, "count"), "2");
         assert_eq!(value(&server, "fromFacade"), "yes");
     }
+
+    #[test]
+    fn a_typescript_script_goal_replays_across_a_restart_and_writes_once() {
+        let dir = TempDir::new("scripts-ts-restart");
+        let db = dir.0.join("rs3.db");
+        let server = Server::start(&dir.0, Some(&db), &[]);
+        let iterations = 60usize;
+        let job = format!(
+            r#"
+        const get = (k: string): string => rs3.get(k);
+        const insert = (o: {{ [key: string]: string }}): void => {{ rs3.insert(o); }};
+        for (let i = 0; i < {iterations}; i++) {{
+            const n: number = Number(get('count'));
+            const t: string = get('trail');
+            insert({{ count: String(n + 1), trail: t + String(i) + ',' }});
+            for (let s = 0; s < 1000000; s++) {{}}
+        }}
+        get('count')
+    "#
+        );
+        let seed = json!({"count": "0", "trail": "", "job": job}).to_string();
+        server.request("POST", "/insert", &seed);
+        let created: Value = serde_json::from_str(&server.request(
+            "POST",
+            "/goals",
+            r#"{"priority":0,"typescript":"job"}"#,
+        ))
+        .unwrap();
+        let id = created["id"].as_u64().unwrap();
+        poll("the TypeScript script to start writing", 20, || {
+            (value(&server, "count") != "0").then_some(())
+        });
+        drop(server);
+        let server = Server::start(&dir.0, Some(&db), &[]);
+        let done = poll("the TypeScript script goal to finish", 30, || {
+            let g = goal(&server, id);
+            assert_ne!(g["status"], "failed", "{g}");
+            (g["status"] == "done").then_some(g)
+        });
+        assert_eq!(done["output"], iterations.to_string());
+        assert_eq!(value(&server, "count"), iterations.to_string());
+        assert_eq!(value(&server, "trail"), prefix(iterations));
+    }
 }
