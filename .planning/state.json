@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.6",
+  "milestone": "v0.7",
   "phases": [
     {
       "number": "1",
@@ -117,6 +117,21 @@
       "number": "23",
       "name": "Documentation and regression checks",
       "status": "complete"
+    },
+    {
+      "number": "24",
+      "name": "Token configuration and HTTP bearer boundary",
+      "status": "pending"
+    },
+    {
+      "number": "25",
+      "name": "Raft peer authentication and protected cluster",
+      "status": "pending"
+    },
+    {
+      "number": "26",
+      "name": "ACP token client, documentation and regression",
+      "status": "pending"
     }
   ],
   "next": {
@@ -124,5 +139,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized \u2014 plan your first phase"
   },
-  "updated_at": "2027-01-01T21:35:00.000Z"
+  "updated_at": "2027-01-02T00:30:00.000Z"
 }

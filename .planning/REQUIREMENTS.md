@@ -1,30 +1,27 @@
 # Requirements: rs3
 
-**Defined:** 2027-01-01
-**Core Value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies — while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics. For M010 it adds named workspace snapshots backed by git bundles in the replicated store, with validation, limits, Raft replication and clone restore.
+**Defined:** 2027-01-02
+**Core Value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies — while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics. For M011 it adds an optional shared bearer-token access boundary across HTTP, Raft and the ACP client.
 
 ## v1 Requirements
 
-Requirements for milestone v0.6 (M010: Workspace snapshots and backup), from the brief
-`.planning/gsd2/M-workspace-snapshots.md`. Each maps to exactly one roadmap phase.
+Requirements for milestone v0.7 (M011: Bearer-token access boundary), from the brief
+`.planning/gsd2/M-bearer-token-access.md`. Each maps to exactly one roadmap phase.
 
-### Snapshot storage
+### Token configuration and HTTP boundary
 
-- [x] **SNAP-01**: Named snapshots live in replicated redb tables as data in `Command` (store and remove), hold the exact bundle bytes, size and lowercase-hex `blake3` checksum, store identical bytes idempotently, refuse different bytes as `snapshot_exists` and a missing removal as `not_found`, go through Raft when clustered, and are carried by the Raft state-machine `Image` and `install_snapshot`
+- [ ] **AUTH-01**: `AUTH.TOKEN` is an optional shared token read like the other dotted keys; unset keeps every existing behaviour unchanged, a set token must be 1–256 visible ASCII bytes or startup fails naming `AUTH.TOKEN`, and the token never appears in logs, `Debug`, error bodies or command lines
+- [ ] **AUTH-02**: With a token set, every HTTP route (legacy, `/v2`, snapshots, git, goals, sessions, ACP and Raft) requires `Authorization: Bearer <token>` and otherwise answers 401 JSON `unauthorized` with `WWW-Authenticate: Bearer` before any handler, write or JS job; the correct token keeps the exact existing behaviour
 
-### HTTP API and restore
+### Cluster and client
 
-- [x] **SNAP-02**: `/v2/snapshots` serves `PUT` (raw git bundle), sorted `GET` list, `GET` metadata, `GET .../bundle` exact bytes and `DELETE` metadata with read barrier, validates names, git bundle headers and the 512 KiB limit (422 `invalid_input`), answers 404 `not_found`, 409 `snapshot_exists` and 503 `unavailable` without a database, and validates before any write or proposal
-- [x] **SNAP-03**: A real `git bundle create` upload/download round-trips byte-identically, `git clone` of the downloaded bundle restores the same `HEAD`, files and clean tree, and snapshots survive a server restart on the same `STORAGE.PATH`
-
-### Cluster replication
-
-- [x] **SNAP-04**: On a cluster, an upload through any node is visible and downloadable on every node behind the read barrier, survives a leader kill with uploads possible through survivors, and reaches a node restarted from an empty database directory via a Raft snapshot image
+- [ ] **AUTH-03**: Raft peer RPCs and fragment downloads send the bearer token, `/raft/*` requires it, and a cluster whose nodes share the token elects, replicates, snapshots, seals and fails over; missing or wrong tokens answer 401 and change nothing
+- [ ] **AUTH-04**: `rs3 acp` reads and validates `AUTH.TOKEN`, sends the bearer header on every node request, and works against a protected node or cluster; an invalid token fails startup and a missing or wrong one is refused with 401
 
 ### Documentation and regression
 
-- [x] **DOCS-01**: `Readme.md` documents the snapshot routes, name/bundle rules, 512 KiB limit, metadata and errors and a backup/restore example; `docs/distributed-design.md` records snapshots as full replicated copies carried by Raft images
-- [x] **REG-01**: Existing v0 and `/v2` store routes, JS ops/limits, git goal repositories, goals/replay, sessions, cluster and ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **DOCS-01**: `Readme.md` documents `AUTH.TOKEN` sources, default off, validation, the `Authorization: Bearer` header, the 401 `unauthorized` JSON body and `WWW-Authenticate` header, cluster and ACP use and the plaintext-HTTP warning; `docs/distributed-design.md` records the access boundary
+- [ ] **REG-01**: With `AUTH.TOKEN` unset, existing v0 and `/v2` routes, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing and ACP keep working unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -41,16 +38,16 @@ Deferred to a later milestone; tracked in `.planning/PROJECT.md` and the RS trac
 
 ## Out of Scope
 
-Explicitly excluded from M010. Documented to prevent scope creep.
+Explicitly excluded from M011. Documented to prevent scope creep.
 
 | Feature | Reason |
 |---------|--------|
-| TLS, authentication or new server dependencies | Not in this milestone |
-| Filesystem or disk snapshots, or restoring files directly onto the server disk | Git bundles are the backup unit; restore is a client-side `git clone` |
-| Arbitrary non-bundle blob upload | Snapshots are validated git bundles |
-| Git push or write access under `/git` | The git route stays read-only |
+| TLS or encryption | Separate work; the token travels over plaintext HTTP and needs a trusted network or proxy |
+| Per-user accounts, roles or external identity providers | A single shared token is the minimal fleet precondition |
+| Token rotation or multiple active tokens | Not needed for the first boundary |
+| Changing the running systemd unit on oc-bastion | Running-server changes wait for the owner |
+| Changing the store, snapshot, goal or cluster protocols | Only the access boundary is added |
 | `OPS-03` extra CI jobs | `.github/workflows/ci.yml` is pinned by the repository guards and the agent rules forbid editing it |
-| Changing the v2 store API, JS op set, goal kinds, cluster protocol or ACP | Out of scope of the brief |
 
 ## Traceability
 
@@ -58,12 +55,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SNAP-01 | Phase 20 | Complete |
-| SNAP-02 | Phase 21 | Complete |
-| SNAP-03 | Phase 22 | Complete |
-| SNAP-04 | Phase 22 | Complete |
-| DOCS-01 | Phase 23 | Complete |
-| REG-01 | Phase 23 | Complete |
+| AUTH-01 | Phase 24 | Pending |
+| AUTH-02 | Phase 24 | Pending |
+| AUTH-03 | Phase 25 | Pending |
+| AUTH-04 | Phase 26 | Pending |
+| DOCS-01 | Phase 26 | Pending |
+| REG-01 | Phase 26 | Pending |
 
 **Coverage:**
 - v1 requirements: 6 total
@@ -71,5 +68,5 @@ Which phases cover which requirements. Updated during roadmap creation.
 - Unmapped: 0 ✓
 
 ---
-*Requirements defined: 2027-01-01*
-*Last updated: 2027-01-01 after initial definition*
+*Requirements defined: 2027-01-02*
+*Last updated: 2027-01-02 after initial definition*

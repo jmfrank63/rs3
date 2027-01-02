@@ -1,33 +1,33 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.6
-milestone_name: M010 Workspace snapshots and backup
-status: Milestone v0.6 complete
-last_updated: "2027-01-01T21:35:00.000Z"
-last_activity: 2027-01-01
+milestone: v0.7
+milestone_name: M011 Bearer-token access boundary
+status: planning
+last_updated: "2027-01-02T00:30:00.000Z"
+last_activity: 2027-01-02
 progress:
-  total_phases: 4
-  completed_phases: 4
+  total_phases: 3
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2027-01-01)
+See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.6 M010 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Phase 24 — Token configuration and HTTP bearer boundary.
 
 ## Current Position
 
-Phase: Milestone v0.6 complete
+Phase: 24 of 26 (Token configuration and HTTP bearer boundary)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-01 — Milestone v0.6 completed (phases 20–23, 6 requirements)
+Status: Ready to plan
+Last activity: 2027-01-02 — Milestone v0.7 started; roadmap created (3 phases, 6 requirements)
 
 ## Performance Metrics
 
@@ -92,6 +92,9 @@ Decisions carried into the next milestone:
 - M010 adds named workspace snapshots stored as git bundles in replicated redb tables, `/v2/snapshots`
   upload/list/metadata/download/delete routes with name and bundle validation and a 512 KiB limit,
   Raft replication and snapshot-image catch-up, and restore by cloning a downloaded bundle.
+- M011 adds an optional shared bearer token (`AUTH.TOKEN`) protecting every HTTP and Raft route,
+  peer RPCs and fragment downloads, and the `rs3 acp` client, with 401 `unauthorized` answers and
+  unchanged behaviour when unset.
 
 ### Pending Todos
 
@@ -143,10 +146,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-01T21:35:00.000Z
-Stopped at: Milestone v0.6 M010 complete; next: /gsd-new-milestone
+Last session: 2027-01-02T00:30:00.000Z
+Stopped at: Milestone v0.7 M011 started; Phase 24 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Run `/gsd-autonomous` for milestone v0.7 M011 (phases 24–26)
