@@ -202,12 +202,28 @@ mod tests {
         for (token, echoed) in cases {
             let dir = TempDir::new("auth-bad-token");
             let port = free_port();
-            let output = rs3(port, &dir.0, None)
+            let stderr_path = dir.0.join("bad-token.stderr");
+            let stderr_file = std::fs::File::create(&stderr_path).unwrap();
+            let mut child = rs3(port, &dir.0, None)
                 .env(TOKEN_ENV, token)
-                .output()
+                .stdout(Stdio::null())
+                .stderr(Stdio::from(stderr_file))
+                .spawn()
                 .unwrap();
-            assert!(!output.status.success(), "token {token:?} started");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("token {token:?} started instead of failing at startup");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert!(!status.success(), "token {token:?} started");
+            let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
             assert!(stderr.contains("AUTH.TOKEN"), "{stderr}");
             assert!(stderr.contains("error:"), "{stderr}");
             if !echoed.is_empty() {
@@ -312,7 +328,7 @@ mod tests {
         }
 
         fn leader(&self) -> usize {
-            poll("a leader", 30, || {
+            poll("a leader", 10, || {
                 (0..self.nodes.len()).find(|&i| {
                     self.nodes[i].as_ref().is_some_and(|node| {
                         node.request_status("POST", "/raft/read_index", "").0 == 200
@@ -331,12 +347,12 @@ mod tests {
             .node(follower)
             .request("POST", "/insert", r#"{"k":"v"}"#);
         assert!(!body.contains("error"), "{body}");
-        poll("the write on every node", 20, || {
+        poll("the write on every node", 10, || {
             (0..3)
                 .all(|i| cluster.node(i).request_status("GET", "/key/k", "").0 == 200)
                 .then_some(())
         });
-        let created = poll("the goal to be created", 30, || {
+        let created = poll("the goal to be created", 10, || {
             let reply = cluster.node(follower).request(
                 "POST",
                 "/goals",
@@ -345,7 +361,7 @@ mod tests {
             let value: Value = serde_json::from_str(&reply).ok()?;
             value["id"].as_u64()
         });
-        poll("the goal to finish", 30, || {
+        poll("the goal to finish", 10, || {
             let reply = cluster
                 .node(follower)
                 .request("GET", &format!("/goals/{created}"), "");
@@ -380,14 +396,14 @@ mod tests {
 
         cluster.kill(leader);
         let new_leader = cluster.leader();
-        let body = poll("the post-failover write", 20, || {
+        let body = poll("the post-failover write", 10, || {
             let reply = cluster
                 .node(new_leader)
                 .request("POST", "/insert", r#"{"after":"kill"}"#);
             (!reply.contains("error")).then_some(reply)
         });
         assert!(!body.contains("error"), "{body}");
-        poll("the post-failover read", 20, || {
+        poll("the post-failover read", 10, || {
             cluster
                 .node(new_leader)
                 .request_status("GET", "/key/after", "")
@@ -402,7 +418,7 @@ mod tests {
         let mut cluster = AuthCluster::start_n("auth-cluster-five", 5);
         let leader = cluster.leader();
         let follower = (0..5).find(|i| *i != leader).unwrap();
-        let created = poll("the goal to be created", 30, || {
+        let created = poll("the goal to be created", 10, || {
             let reply = cluster.node(follower).request(
                 "POST",
                 "/goals",
@@ -411,14 +427,14 @@ mod tests {
             let value: Value = serde_json::from_str(&reply).ok()?;
             value["id"].as_u64()
         });
-        poll("the goal to finish", 30, || {
+        poll("the goal to finish", 10, || {
             let reply = cluster
                 .node(follower)
                 .request("GET", &format!("/goals/{created}"), "");
             let goal: Value = serde_json::from_str(&reply).ok()?;
             (goal["status"] == "done").then_some(())
         });
-        poll("all five nodes to hold a fragment", 60, || {
+        poll("all five nodes to hold a fragment", 10, || {
             (0..5)
                 .all(|i| {
                     let path = format!("/goals/{created}/storage");
@@ -433,7 +449,7 @@ mod tests {
         let survivor = (0..5).find(|i| *i != leader && *i != victim).unwrap();
         cluster.kill(leader);
         cluster.kill(victim);
-        let goal = poll("the sealed goal after two kills", 30, || {
+        let goal = poll("the sealed goal after two kills", 10, || {
             let reply = cluster
                 .node(survivor)
                 .request("GET", &format!("/goals/{created}"), "");
