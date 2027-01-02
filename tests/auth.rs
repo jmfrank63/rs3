@@ -104,6 +104,10 @@ mod tests {
                 assert_unauthorized(&response, path);
             }
         }
+        // A token that differs only in its last character is refused too.
+        let near = "s3cr3t-test-tokeX";
+        let response = server.request_raw("GET", "/", "", Some(&bearer(near)));
+        assert_unauthorized(&response, "/");
         // The refused writes left nothing behind.
         let (status, body) =
             server.request_status_with_authorization("GET", "/key/k", "", Some(&bearer(TOKEN)));
@@ -213,6 +217,22 @@ mod tests {
     }
 
     #[test]
+    fn the_token_type_hides_its_value_and_compares_without_echoing() {
+        let token = rs3::config::AuthToken::parse("abc").unwrap();
+        assert!(token.matches("abc"));
+        assert!(!token.matches("abd"));
+        assert!(!token.matches("ab"));
+        assert!(!token.matches("abcd"));
+        let debug = format!("{token:?}");
+        assert!(debug.contains("redacted"), "{debug}");
+        assert!(!debug.contains("abc"), "{debug}");
+        for bad in ["", "a b", "café"] {
+            let error = rs3::config::AuthToken::parse(bad).unwrap_err();
+            assert!(error.contains("AUTH.TOKEN"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_valid_token_starts_from_the_dotenv_file_and_an_unset_token_changes_nothing() {
         let plain = TempDir::new("auth-unset");
         let plain_server = Server::start(&plain.0, None, &[]);
@@ -239,8 +259,12 @@ mod tests {
 
     impl AuthCluster {
         fn start() -> Self {
-            let dir = TempDir::new("auth-cluster");
-            let listeners: Vec<TcpListener> = (0..3)
+            Self::start_n("auth-cluster-three", 3)
+        }
+
+        fn start_n(name: &str, n: usize) -> Self {
+            let dir = TempDir::new(name);
+            let listeners: Vec<TcpListener> = (0..n)
                 .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
                 .collect();
             let ports: Vec<u16> = listeners
@@ -371,6 +395,55 @@ mod tests {
                 .eq(&200)
                 .then_some(())
         });
+    }
+
+    #[test]
+    fn a_shared_token_cluster_seals_and_fetches_fragments() {
+        let mut cluster = AuthCluster::start_n("auth-cluster-five", 5);
+        let leader = cluster.leader();
+        let follower = (0..5).find(|i| *i != leader).unwrap();
+        let created = poll("the goal to be created", 30, || {
+            let reply = cluster.node(follower).request(
+                "POST",
+                "/goals",
+                r#"{"priority":0,"budget":2,"seed":1,"prompt":"hi"}"#,
+            );
+            let value: Value = serde_json::from_str(&reply).ok()?;
+            value["id"].as_u64()
+        });
+        poll("the goal to finish", 30, || {
+            let reply = cluster
+                .node(follower)
+                .request("GET", &format!("/goals/{created}"), "");
+            let goal: Value = serde_json::from_str(&reply).ok()?;
+            (goal["status"] == "done").then_some(())
+        });
+        poll("all five nodes to hold a fragment", 60, || {
+            (0..5)
+                .all(|i| {
+                    let path = format!("/goals/{created}/storage");
+                    let reply = cluster.node(i).request("GET", &path, "");
+                    serde_json::from_str::<Value>(&reply)
+                        .is_ok_and(|value| value["holds"] == "fragment")
+                })
+                .then_some(())
+        });
+        let leader = cluster.leader();
+        let victim = (0..5).find(|i| *i != leader).unwrap();
+        let survivor = (0..5).find(|i| *i != leader && *i != victim).unwrap();
+        cluster.kill(leader);
+        cluster.kill(victim);
+        let goal = poll("the sealed goal after two kills", 30, || {
+            let reply = cluster
+                .node(survivor)
+                .request("GET", &format!("/goals/{created}"), "");
+            let goal: Value = serde_json::from_str(&reply).ok()?;
+            (goal["status"] == "done").then_some(goal)
+        });
+        assert!(
+            goal["output"].as_str().is_some_and(|out| !out.is_empty()),
+            "{goal}"
+        );
     }
 
     /// A minimal ACP stdio client for the token test.

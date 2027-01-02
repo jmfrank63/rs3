@@ -1,11 +1,10 @@
 //! The optional bearer-token boundary around every HTTP route.
 use actix_web::body::{EitherBody, MessageBody};
 use actix_web::dev::{ServiceRequest, ServiceResponse};
-use actix_web::http::header;
+use actix_web::http::{StatusCode, header};
 use actix_web::middleware::Next;
-use actix_web::{Error, ResponseError, web};
+use actix_web::{Error, HttpResponse, web};
 
-use super::error::ApiError;
 use crate::config::AuthToken;
 
 /// App data holding the configured token; `None` leaves every route open.
@@ -30,7 +29,10 @@ pub async fn require_token<B: MessageBody + 'static>(
             .await
             .map(ServiceResponse::map_into_left_body);
     }
-    let mut response = ApiError::Unauthorized.error_response();
+    let mut response = HttpResponse::build(StatusCode::UNAUTHORIZED).json(serde_json::json!({
+        "error": "unauthorized",
+        "message": "missing or invalid bearer token",
+    }));
     response.headers_mut().insert(
         header::WWW_AUTHENTICATE,
         header::HeaderValue::from_static("Bearer"),

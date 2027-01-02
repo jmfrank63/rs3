@@ -14,7 +14,6 @@
 //! `no_quorum` (503, fixed message `no quorum`: no leader or majority answered within the deadline)
 //! `outcome_unknown` (503, fixed message `outcome unknown`: a write was handed on and not answered, so it may
 //! still commit; check before retrying)
-//! `unauthorized` (401, fixed message: a missing or invalid bearer token)
 //! and `internal` (500, fixed message `internal error`; details go to stderr).
 //! An unknown goal answers `not_found` (404, `goal not found: {id}`), and so does an unknown session
 //! (`session not found: {id}`), an unknown snapshot (`snapshot not found: {name}`), or a `/run` turn
@@ -87,9 +86,6 @@ pub enum ApiError {
     /// A write was handed to the cluster and not answered: it may commit later, so check before retrying.
     #[error("outcome unknown")]
     OutcomeUnknown,
-    /// The request carried no valid bearer token while `AUTH.TOKEN` is configured.
-    #[error("missing or invalid bearer token")]
-    Unauthorized,
     /// A host fault. The body message is always the fixed `internal error`.
     #[error("internal error")]
     Internal,
@@ -193,7 +189,6 @@ impl ApiError {
             | ApiError::ScriptNotFound(_) => "not_found",
             ApiError::TurnConflict => "turn_conflict",
             ApiError::SnapshotExists(_) => "snapshot_exists",
-            ApiError::Unauthorized => "unauthorized",
         }
     }
 }
@@ -242,7 +237,6 @@ impl ResponseError for ApiError {
             | ApiError::SnapshotNotFound(_)
             | ApiError::ScriptNotFound(_) => StatusCode::NOT_FOUND,
             ApiError::TurnConflict | ApiError::SnapshotExists(_) => StatusCode::CONFLICT,
-            ApiError::Unauthorized => StatusCode::UNAUTHORIZED,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
