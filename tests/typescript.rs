@@ -38,6 +38,7 @@ interface Point { x: number; y: number }
 enum Label { Ok = "ok" }
 const p: Point = { x: 6, y: 20 };
 rs3.insert({ typed: Label.Ok });
+console.log("typed", p.x * p.y);
 `${p.x * p.y}:${rs3.get("typed")}` as string
 "#,
         );
@@ -88,6 +89,34 @@ rs3.insert({ typed: Label.Ok });
         let (status, body) = patch_ts(&server, "unknown-name");
         assert_eq!(status, 422, "{body}");
         assert_eq!(parse(&body)["error"], "typescript_error");
+
+        insert(&server, "exact", r#"const x: number = "a";"#);
+        let (status, body) = patch_ts(&server, "exact");
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            parse(&body),
+            json!({
+                "error": "typescript_error",
+                "message": "typescript error: /guest.ts:1:7 TS2322: Type 'string' is not assignable to type 'number'."
+            })
+        );
+
+        insert(
+            &server,
+            "two",
+            r#"const a: number = "a"; const b: string = 1;"#,
+        );
+        let (status, body) = patch_ts(&server, "two");
+        assert_eq!(status, 422, "{body}");
+        let message = parse(&body)["message"].as_str().unwrap().to_owned();
+        assert_eq!(message.matches("TS2322").count(), 2, "{message}");
+        assert!(message.contains("; "), "{message}");
+
+        insert(&server, "guest-helper", r#"test("t", () => {}); 1"#);
+        let (status, body) = patch_ts(&server, "guest-helper");
+        assert_eq!(status, 422, "{body}");
+        let message = parse(&body)["message"].as_str().unwrap().to_owned();
+        assert!(message.contains("TS2304"), "{message}");
     }
 
     #[test]
