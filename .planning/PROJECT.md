@@ -22,7 +22,7 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.8 M012 TypeScript execution via tsc-rs: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
+**v0.9 M013 TypeScript execution for durable script goals: in progress.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
 v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, v0.7 M011 (bearer-token
@@ -33,17 +33,17 @@ release tuning, workspace snapshots, an optional bearer-token access boundary an
 through the embedded checker. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.8 M012 TypeScript execution via tsc-rs (shipped 2027-01-02)
+## Current Milestone: v0.9 M013 TypeScript execution for durable script goals
 
-**Goal:** rs3 executes TypeScript stored in its key/value store through `PATCH /v2/typescript/{key}`:
-the embedded tsc-rs checker type-checks and transpiles the stored value, and the emitted JavaScript
-runs on the existing JS pool with the same store ops, `rs3` facade, limits and cluster semantics as
-JavaScript PATCH, with type and syntax diagnostics answering 422 JSON `typescript_error`.
+**Goal:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts a TypeScript
+script body, compiles the stored value once at creation with the embedded tsc-rs checker under the
+same strict ES2022 rules and script globals as `PATCH /v2/typescript/{key}`, pins the emitted
+JavaScript in the goal start record, and runs it with the same durability, replay, limits, cluster,
+failover and sealing behaviour as a JavaScript script goal.
 
 **Target features:**
-- compile one stored script under strict ES2022 with script globals for `console` and the typed `rs3` facade (TS-01);
-- `PATCH /v2/typescript/{key}` with `typescript_error` diagnostics, 404 missing keys and bearer-token auth (TS-02);
-- runtime parity: ops, facade, Promises, limits, cancellation, cluster read barrier and Raft writes (TS-03);
+- create a TypeScript script goal from a stored key with 404/422 diagnostics and pinned JavaScript (TSG-01);
+- durable execution parity: ops, facade, logged time/random, limits, cancellation, restart replay, cluster, failover and sealing (TSG-02);
 - docs and regression coverage for unchanged behaviour (DOCS-01, REG-01).
 
 ## Next Milestone Goals
@@ -101,11 +101,10 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
-- [x] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
-- [x] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
-- [x] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
-- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}`, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key, 422 `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, and on a clean compile answers 201 and pins the emitted JavaScript in the goal start record
+- [ ] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same ops, `rs3` facade, `console`, logged time/random, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
+- [ ] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
+- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -115,8 +114,8 @@ Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md
 - Startup snapshot (JSHD-04) — deferred; riskier deno_core/V8 integration
 - VS Code integration / LSP-style access — future milestone (FUT-02)
 - Changing legacy v0 response bodies and the `/v2` store contract — backwards compatibility requirement
-- Imports, exports or ES modules, Node APIs, `fetch`, filesystem or network access in PATCH scripts — out of scope of the TypeScript route
-- Changing legacy `/key/{key}` or `/v2/key/{key}` JavaScript PATCH semantics, TypeScript in script goals, or exposing checker configuration — out of scope of the M012 brief
+- Imports, exports or ES modules, Node APIs, `fetch`, filesystem or network access in script goals — out of scope of the TypeScript goal
+- Changing legacy `/key/{key}` or `/v2/key/{key}` JavaScript PATCH semantics, TypeScript in generation or coding goals, recompiling on each worker attempt, or exposing checker configuration — out of scope of the M013 brief
 - TLS, per-user accounts, token rotation, external identity providers or new dependencies — out of scope of the access-boundary brief
 - Changing the running systemd unit on oc-bastion — running-server changes wait for the owner
 - Workspace split into multiple crates — single binary crate unless clearly justified (each extra test binary re-links V8)
@@ -201,4 +200,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after completing milestone v0.8 M012 TypeScript execution via tsc-rs*
+*Last updated: 2027-01-02 after starting milestone v0.9 M013 TypeScript execution for durable script goals*

@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.8
-milestone_name: M012 TypeScript execution via tsc-rs
-status: Milestone v0.8 complete
-last_updated: "2027-01-02T05:45:00.000Z"
+milestone: v0.9
+milestone_name: M013 TypeScript execution for durable script goals
+status: planning
+last_updated: "2027-01-02T08:35:00.000Z"
 last_activity: 2027-01-02
 progress:
   total_phases: 3
-  completed_phases: 3
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.8 M012 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Phase 30 — TypeScript script-goal creation and diagnostics.
 
 ## Current Position
 
-Phase: Milestone v0.8 complete
+Phase: 30 of 32 (TypeScript script-goal creation and diagnostics)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-02 — Milestone v0.8 completed (phases 27–29, 5 requirements)
+Status: Ready to plan
+Last activity: 2027-01-02 — Milestone v0.9 started (phases 30–32, 4 requirements)
 
 ## Performance Metrics
 
@@ -98,6 +98,9 @@ Decisions carried into the next milestone:
 - M012 adds `PATCH /v2/typescript/{key}`: the stored value is compiled by the embedded tsc-rs
   checker with script globals (`console` and the `rs3` facade) and the emitted JavaScript runs on
   the existing JS pool; diagnostics answer 422 `typescript_error`.
+- M013 adds a `typescript` body to `POST /goals`: the stored value is compiled once at creation
+  with the same checker and script globals, and the emitted JavaScript is pinned in the goal start
+  record and runs as a durable script goal.
 
 ### Pending Todos
 
@@ -149,10 +152,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-02T05:45:00.000Z
-Stopped at: Milestone v0.8 M012 complete; next: /gsd-new-milestone
+Last session: 2027-01-02T08:35:00.000Z
+Stopped at: Milestone v0.9 M013 started; next: /gsd-plan-phase 30
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Start Phase 30 with `/gsd-plan-phase 30`

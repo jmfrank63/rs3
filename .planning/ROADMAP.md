@@ -9,6 +9,7 @@
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
 - ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
 - ✅ **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (shipped 2027-01-02)
+- 🔄 **v0.9 M013 TypeScript execution for durable script goals**: Phases 30-32 (in progress)
 
 ## Phases
 
@@ -365,6 +366,51 @@ protection.
   2. Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
+### 🔄 v0.9 M013 TypeScript execution for durable script goals (In progress)
+
+**Milestone Goal:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts a
+TypeScript script body, compiles the stored value once at creation with the embedded tsc-rs
+checker under the same strict ES2022 rules and script globals as `PATCH /v2/typescript/{key}`,
+pins the emitted JavaScript in the goal start record, and runs it with the same durability,
+replay, limits, cluster, failover and sealing behaviour as a JavaScript script goal.
+
+- [ ] Phase 30: TypeScript script-goal creation and diagnostics
+- [ ] Phase 31: Durable TypeScript script-goal execution
+- [ ] Phase 32: Documentation and regression checks
+
+#### Phase 30: TypeScript script-goal creation and diagnostics
+
+**Goal**: Clients can create a durable script goal from a stored TypeScript value through
+`POST /goals` with the same diagnostics and read-barrier rules as `PATCH /v2/typescript/{key}`.
+**Depends on**: Phase 29 (v0.8 archive)
+**Requirements**: [TSG-01]
+**Success Criteria** (what must be TRUE):
+  1. `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}` beside the existing bodies, rejects malformed bodies with 422 `invalid_input`, reads the stored value behind the read barrier, and answers 404 `not_found` for a missing key without creating a goal.
+  2. A clean TypeScript value compiles with the embedded tsc-rs checker under the same strict ES2022 script and globals as `PATCH /v2/typescript/{key}`, answers 201 `{"id":n}`, and pins the emitted JavaScript in the goal start record; changing the key after creation changes nothing.
+  3. Type or syntax diagnostics answer 422 JSON `typescript_error` with the same deterministic message as the PATCH route before any goal, JS job or write; a checker host fault answers 500 `internal`; the route inherits bearer-token auth and request logging; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 31: Durable TypeScript script-goal execution
+
+**Goal**: A TypeScript script goal runs and survives exactly like a JavaScript script goal.
+**Depends on**: Phase 30
+**Requirements**: [TSG-02]
+**Success Criteria** (what must be TRUE):
+  1. The pinned emitted JavaScript runs on the existing JS pool with the same five store ops, `rs3` facade, `console`, logged time and random ops, Promise/async completion, depth/heap/timeout limits, queue and cancellation behaviour as a JavaScript script goal.
+  2. With `STORAGE.PATH`, a TypeScript script goal survives `kill -9` and restart, applies each logged write once, and fails with `replay_diverged` when a logged op result changes; it reports `js_error`, `js_timeout` or `js_heap_limit` failures like script goals.
+  3. On a cluster a TypeScript script goal created on a follower replicates through Raft, survives a leader kill and sealing, and its status and output stay readable; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 32: Documentation and regression checks
+
+**Goal**: Docs cover TypeScript script goals and all existing behaviour remains unchanged.
+**Depends on**: Phase 31
+**Requirements**: [DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` notes that TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox.
+  2. Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git goals, generation/script/coding goals, replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -398,3 +444,6 @@ protection.
 | 27. TypeScript compilation through the embedded checker | v0.8 | 0/0 | Complete | 2027-01-02 |
 | 28. `PATCH /v2/typescript/{key}` execution and error contract | v0.8 | 0/0 | Complete | 2027-01-02 |
 | 29. Documentation and regression checks | v0.8 | 0/0 | Complete | 2027-01-02 |
+| 30. TypeScript script-goal creation and diagnostics | v0.9 | 0/0 | Pending | - |
+| 31. Durable TypeScript script-goal execution | v0.9 | 0/0 | Pending | - |
+| 32. Documentation and regression checks | v0.9 | 0/0 | Pending | - |
