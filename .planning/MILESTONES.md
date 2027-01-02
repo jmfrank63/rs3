@@ -31,7 +31,8 @@ snapshot catch-up, failover and sealing.
 
 **Closeout:** Automated verification passed (`scripts/quality.sh quick`, single-node real-git
 tests, cluster replication/failover/snapshot tests, CI required checks). Changed-Rust mutation
-testing killed every viable mutant. No human UAT pending.
+testing covered the snapshot decoder and store apply changes; the remaining `src/git.rs` mutation
+run is recorded in STATE.md as follow-up. No human UAT pending.
 
 ---
 

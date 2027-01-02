@@ -441,6 +441,7 @@ mod tests {
             b"fo",
             b"foo",
             b"foobar",
+            b"\xfb",
             &[0u8, 1, 2, 253, 254, 255],
         ] {
             assert_eq!(

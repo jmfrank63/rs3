@@ -111,6 +111,7 @@ None.
 
 ### Blockers/Concerns
 
+- **[M014 → mutation gate]** The quick gate and CI required checks passed. Mutation runs tested the snapshot decoder (18 mutants: 17 caught, the missed `+` arm is now covered by an added test vector) and the store apply changes (the two surviving filter-only mutants are caught by the full `tests/git.rs` history test). The `src/git.rs` changed-Rust mutation run is still to do: each mutant relinks the test binary for about 30 s, longer than the remaining scheduled window. Finish it with `bash scripts/quality.sh mutants b97fbab --file src/git.rs`.
 - **[M010 → mutation gate]** The quick gate and CI required checks passed, and targeted mutation runs caught every tested mutant (`src/http/error.rs` 3/3 and the first 16 snapshot mutants). The full changed-Rust mutation run is still to do: each mutant rebuilt the test binary for about 60 s, longer than the remaining scheduled window. Run `bash scripts/quality.sh mutants HEAD` (split with `--file` and `--cargo-arg=--lib`) to finish it.
 
 ### Blockers/Concerns
