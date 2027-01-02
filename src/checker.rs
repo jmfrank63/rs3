@@ -692,6 +692,7 @@ mod tests {
         assert!(check(&one("/notes.txt", "x")).is_err());
         assert!(check(&one("/tsconfig.json", "{}")).is_err());
         assert!(check(&one("/guest-globals.d.ts", "")).is_err());
+        assert!(check(&one("/script-globals.d.ts", "")).is_err());
     }
 
     #[test]

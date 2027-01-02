@@ -305,6 +305,59 @@ mod tests {
         assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
     }
 
+    #[actix_web::test]
+    async fn v2_typescript_patch_reports_result_diagnostics_and_missing_keys() {
+        let state = test_state();
+        let app = atest::init_service(App::new().configure(configure(state.clone()))).await;
+        let (status, body) = call(
+            &app,
+            post("/v2/insert", r#"{"ts":"const n: number = 6 * 20; n"}"#).to_request(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        let (status, body) = call(
+            &app,
+            atest::TestRequest::patch()
+                .uri("/v2/typescript/ts")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"key": "ts", "result": "120"})
+        );
+
+        state
+            .store
+            .insert("bad".into(), r#"const x: number = "a";"#.into());
+        let resp = atest::call_service(
+            &app,
+            atest::TestRequest::patch()
+                .uri("/v2/typescript/bad")
+                .to_request(),
+        )
+        .await;
+        let error = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "typescript_error")
+            .await;
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("typescript error: /guest.ts:1:7 TS2322:"),
+            "{error}"
+        );
+
+        let resp = atest::call_service(
+            &app,
+            atest::TestRequest::patch()
+                .uri("/v2/typescript/missing")
+                .to_request(),
+        )
+        .await;
+        assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
+    }
+
     mod cluster {
         use std::time::Duration;
 
