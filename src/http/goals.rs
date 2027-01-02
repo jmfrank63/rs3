@@ -138,54 +138,72 @@ async fn create(state: web::Data<AppState>, body: web::Bytes) -> Result<HttpResp
     let goals = goals(&state)?;
     let new: NewGoal = parse_body(&body, "goal")?;
     let id = match new {
-        NewGoal::Code(g) => {
-            let (priority, spec) = g.spec()?;
-            let budget = spec.budget;
-            web::block(move || {
-                let start = goals.code_start(spec).map_err(StoreError::InvalidInput)?;
-                Ok::<_, ApiError>(goals.create_from(priority, budget, &start)?)
-            })
-            .await
-        }
-        NewGoal::Generation(g) => {
-            let budget = u64::try_from(g.budget)
-                .ok()
-                .filter(|b| *b >= 1)
-                .ok_or_else(|| StoreError::InvalidInput("budget must be at least 1".into()))?;
-            let spec = GoalSpec {
-                priority: g.priority,
-                budget,
-                seed: g.seed,
-                prompt: g.prompt,
-            };
-            web::block(move || {
-                let start = goals
-                    .start_record(&spec)
-                    .map_err(StoreError::InvalidInput)?;
-                Ok::<_, ApiError>(goals.create_from(spec.priority, budget, &start)?)
-            })
-            .await
-        }
-        NewGoal::Script(g) => {
-            read_barrier(&state).await?;
-            let source = state.store.get(&g.script)?;
-            web::block(move || {
-                Ok::<_, ApiError>(goals.create_script(g.priority, g.script, source)?)
-            })
-            .await
-        }
-        NewGoal::TypeScript(g) => {
-            read_barrier(&state).await?;
-            let source = state.store.get(&g.typescript)?;
-            let script = compile_typescript(&source)?;
-            web::block(move || {
-                Ok::<_, ApiError>(goals.create_script(g.priority, g.typescript, script)?)
-            })
-            .await
-        }
-    }
-    .map_err(blocking_failed)??;
+        NewGoal::Code(g) => create_code(goals, g).await?,
+        NewGoal::Generation(g) => create_generation(goals, g).await?,
+        NewGoal::Script(g) => create_script(&state, goals, g).await?,
+        NewGoal::TypeScript(g) => create_typescript(&state, goals, g).await?,
+    };
     Ok(HttpResponse::Created().json(serde_json::json!({ "id": id })))
+}
+
+async fn create_code(goals: Goals, g: CodeGoal) -> Result<u64, ApiError> {
+    let (priority, spec) = g.spec()?;
+    let budget = spec.budget;
+    web::block(move || {
+        let start = goals.code_start(spec).map_err(StoreError::InvalidInput)?;
+        Ok::<_, ApiError>(goals.create_from(priority, budget, &start)?)
+    })
+    .await
+    .map_err(blocking_failed)?
+}
+
+async fn create_generation(goals: Goals, g: Generation) -> Result<u64, ApiError> {
+    let budget = u64::try_from(g.budget)
+        .ok()
+        .filter(|b| *b >= 1)
+        .ok_or_else(|| StoreError::InvalidInput("budget must be at least 1".into()))?;
+    let spec = GoalSpec {
+        priority: g.priority,
+        budget,
+        seed: g.seed,
+        prompt: g.prompt,
+    };
+    web::block(move || {
+        let start = goals
+            .start_record(&spec)
+            .map_err(StoreError::InvalidInput)?;
+        Ok::<_, ApiError>(goals.create_from(spec.priority, budget, &start)?)
+    })
+    .await
+    .map_err(blocking_failed)?
+}
+
+async fn create_script(state: &AppState, goals: Goals, g: ScriptGoal) -> Result<u64, ApiError> {
+    read_barrier(state).await?;
+    let source = state.store.get(&g.script)?;
+    create_script_goal(goals, g.priority, g.script, source).await
+}
+
+async fn create_typescript(
+    state: &AppState,
+    goals: Goals,
+    g: TypeScriptGoal,
+) -> Result<u64, ApiError> {
+    read_barrier(state).await?;
+    let source = state.store.get(&g.typescript)?;
+    let script = compile_typescript(&source)?;
+    create_script_goal(goals, g.priority, g.typescript, script).await
+}
+
+async fn create_script_goal(
+    goals: Goals,
+    priority: i64,
+    name: String,
+    source: String,
+) -> Result<u64, ApiError> {
+    web::block(move || Ok::<_, ApiError>(goals.create_script(priority, name, source)?))
+        .await
+        .map_err(blocking_failed)?
 }
 
 /// Run `act` on goal `path` off the async threads and answer 200
