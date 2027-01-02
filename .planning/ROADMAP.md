@@ -7,6 +7,7 @@
 - ✅ **v0.4 M008 JS runtime hardening**: Phases 12-15 (shipped 2027-01-01)
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
+- 🔄 **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (in progress)
 
 ## Phases
 
@@ -270,6 +271,52 @@ unchanged.
   2. Existing v0 and `/v2` routes, JS ops/limits, git goals, goals/replay, cluster, sessions and ACP tests pass; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
+### 🔄 v0.7 M011 Bearer-token access boundary (In progress)
+
+**Milestone Goal:** rs3 gets an optional shared bearer token that protects every HTTP route,
+authenticates Raft peer calls and fragment downloads, and is sent by `rs3 acp`, without changing
+behaviour when the token is unset.
+
+- [ ] Phase 24: Token configuration and HTTP bearer boundary
+- [ ] Phase 25: Raft peer authentication and protected cluster
+- [ ] Phase 26: ACP token client, documentation and regression
+
+#### Phase 24: Token configuration and HTTP bearer boundary
+
+**Goal**: `AUTH.TOKEN` is an optional, validated, never-logged shared token, and when set every HTTP
+route requires `Authorization: Bearer <token>` before any handler runs.
+**Depends on**: Phase 23 (v0.6 archive)
+**Requirements**: [AUTH-01, AUTH-02]
+**Success Criteria** (what must be TRUE):
+  1. Unset `AUTH.TOKEN` leaves every route and startup line unchanged; a set token must be 1–256 visible ASCII bytes or startup exits 1 naming `AUTH.TOKEN`, and the token never appears in logs, `Debug`, error bodies or command lines.
+  2. With a token set, every route family answers 401 JSON `unauthorized` plus `WWW-Authenticate: Bearer` for a missing, non-Bearer or wrong header before any handler, write or JS job, and works with the correct header; the 401 request log line records status 401 without the token.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 25: Raft peer authentication and protected cluster
+
+**Goal**: Raft peer RPCs and fragment downloads carry the token, so a cluster whose nodes share the
+token works while unauthorised peer requests answer 401.
+**Depends on**: Phase 24
+**Requirements**: [AUTH-03]
+**Success Criteria** (what must be TRUE):
+  1. `/raft/append`, `/raft/vote`, `/raft/snapshot`, `/raft/forward` and `/raft/fragment/{stream}` require the bearer token and answer 401 to missing or wrong credentials, changing nothing.
+  2. A 3-node cluster sharing `AUTH.TOKEN` elects a leader, replicates a store write and a goal, and keeps serving through survivors after the leader is killed; a node with a different token cannot join or serve.
+  3. `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 26: ACP token client, documentation and regression
+
+**Goal**: `rs3 acp` authenticates to protected nodes, docs cover the access boundary, and all existing
+behaviour stays unchanged when no token is configured.
+**Depends on**: Phase 25
+**Requirements**: [AUTH-04, DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `rs3 acp` reads and validates `AUTH.TOKEN`, sends `Authorization: Bearer <token>` on every node request, completes a session turn against a protected node, refuses with 401 on a wrong token and fails startup on an invalid token.
+  2. `Readme.md` documents `AUTH.TOKEN`, the header, the 401 `unauthorized` body and `WWW-Authenticate` header, cluster and ACP use and the plaintext-HTTP warning; `docs/distributed-design.md` records the access boundary.
+  3. Existing route, JS, snapshot, git, goal, session, cluster and ACP tests pass with the token unset; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -297,3 +344,6 @@ unchanged.
 | 21. `/v2/snapshots` HTTP API, validation and limits | v0.6 | 0/0 | Complete | 2027-01-01 |
 | 22. Git restore, replication, failover and snapshot catch-up | v0.6 | 0/0 | Complete | 2027-01-01 |
 | 23. Documentation and regression checks | v0.6 | 0/0 | Complete | 2027-01-01 |
+| 24. Token configuration and HTTP bearer boundary | v0.7 | 0/0 | Pending | - |
+| 25. Raft peer authentication and protected cluster | v0.7 | 0/0 | Pending | - |
+| 26. ACP token client, documentation and regression | v0.7 | 0/0 | Pending | - |
