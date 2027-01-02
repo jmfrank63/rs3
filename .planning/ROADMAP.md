@@ -9,7 +9,7 @@
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
 - ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
 - ✅ **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (shipped 2027-01-02)
-- 🔄 **v0.9 M013 TypeScript execution for durable script goals**: Phases 30-32 (in progress)
+- ✅ **v0.9 M013 TypeScript execution for durable script goals**: Phases 30-32 (shipped 2027-01-02)
 
 ## Phases
 
@@ -366,7 +366,7 @@ protection.
   2. Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
-### 🔄 v0.9 M013 TypeScript execution for durable script goals (In progress)
+### ✅ v0.9 M013 TypeScript execution for durable script goals (Shipped: 2027-01-02)
 
 **Milestone Goal:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts a
 TypeScript script body, compiles the stored value once at creation with the embedded tsc-rs
@@ -374,9 +374,9 @@ checker under the same strict ES2022 rules and script globals as `PATCH /v2/type
 pins the emitted JavaScript in the goal start record, and runs it with the same durability,
 replay, limits, cluster, failover and sealing behaviour as a JavaScript script goal.
 
-- [ ] Phase 30: TypeScript script-goal creation and diagnostics
-- [ ] Phase 31: Durable TypeScript script-goal execution
-- [ ] Phase 32: Documentation and regression checks
+- [x] Phase 30: TypeScript script-goal creation and diagnostics — completed 2027-01-02
+- [x] Phase 31: Durable TypeScript script-goal execution — completed 2027-01-02
+- [x] Phase 32: Documentation and regression checks — completed 2027-01-02
 
 #### Phase 30: TypeScript script-goal creation and diagnostics
 
@@ -444,6 +444,6 @@ replay, limits, cluster, failover and sealing behaviour as a JavaScript script g
 | 27. TypeScript compilation through the embedded checker | v0.8 | 0/0 | Complete | 2027-01-02 |
 | 28. `PATCH /v2/typescript/{key}` execution and error contract | v0.8 | 0/0 | Complete | 2027-01-02 |
 | 29. Documentation and regression checks | v0.8 | 0/0 | Complete | 2027-01-02 |
-| 30. TypeScript script-goal creation and diagnostics | v0.9 | 0/0 | Pending | - |
-| 31. Durable TypeScript script-goal execution | v0.9 | 0/0 | Pending | - |
-| 32. Documentation and regression checks | v0.9 | 0/0 | Pending | - |
+| 30. TypeScript script-goal creation and diagnostics | v0.9 | 0/0 | Complete | 2027-01-02 |
+| 31. Durable TypeScript script-goal execution | v0.9 | 0/0 | Complete | 2027-01-02 |
+| 32. Documentation and regression checks | v0.9 | 0/0 | Complete | 2027-01-02 |

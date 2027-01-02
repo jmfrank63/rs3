@@ -10,16 +10,16 @@ Requirements for milestone v0.9 (M013: TypeScript execution for durable script g
 
 ### TypeScript goal creation
 
-- [ ] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}` beside the existing bodies, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key and 422 JSON `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, maps a checker host fault to 500 `internal`, and on a clean compile answers 201 and pins the emitted JavaScript in `Record::ScriptStart`
+- [x] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}` beside the existing bodies, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key and 422 JSON `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, maps a checker host fault to 500 `internal`, and on a clean compile answers 201 and pins the emitted JavaScript in `Record::ScriptStart`
 
 ### Durable execution
 
-- [ ] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same five store ops, `rs3` facade, `console`, logged time and random ops, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
+- [x] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same five store ops, `rs3` facade, `console`, logged time and random ops, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
 
 ### Documentation and regression
 
-- [ ] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
-- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
+- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -57,10 +57,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TSG-01 | Phase 30 | Pending |
-| TSG-02 | Phase 31 | Pending |
-| DOCS-01 | Phase 32 | Pending |
-| REG-01 | Phase 32 | Pending |
+| TSG-01 | Phase 30 | Complete |
+| TSG-02 | Phase 31 | Complete |
+| DOCS-01 | Phase 32 | Complete |
+| REG-01 | Phase 32 | Complete |
 
 **Coverage:**
 - v1 requirements: 4 total
@@ -69,4 +69,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2027-01-02*
-*Last updated: 2027-01-02 after initial definition*
+*Last updated: 2027-01-02 after completing milestone v0.9 M013*

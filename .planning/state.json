@@ -151,17 +151,17 @@
     {
       "number": "30",
       "name": "TypeScript script-goal creation and diagnostics",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "31",
       "name": "Durable TypeScript script-goal execution",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "32",
       "name": "Documentation and regression checks",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
@@ -169,5 +169,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-02T08:35:00.000Z"
+  "updated_at": "2027-01-02T09:20:00.000Z"
 }

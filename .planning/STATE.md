@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v0.9
 milestone_name: M013 TypeScript execution for durable script goals
-status: planning
-last_updated: "2027-01-02T08:35:00.000Z"
+status: Milestone v0.9 complete
+last_updated: "2027-01-02T09:20:00.000Z"
 last_activity: 2027-01-02
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 3
   total_plans: 0
   completed_plans: 0
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Phase 30 — TypeScript script-goal creation and diagnostics.
+**Current focus:** Milestone v0.9 M013 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: 30 of 32 (TypeScript script-goal creation and diagnostics)
+Phase: Milestone v0.9 complete
 Plan: —
-Status: Ready to plan
-Last activity: 2027-01-02 — Milestone v0.9 started (phases 30–32, 4 requirements)
+Status: Awaiting next milestone
+Last activity: 2027-01-02 — Milestone v0.9 completed (phases 30–32, 4 requirements)
 
 ## Performance Metrics
 
@@ -152,10 +152,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-02T08:35:00.000Z
-Stopped at: Milestone v0.9 M013 started; next: /gsd-plan-phase 30
+Last session: 2027-01-02T09:20:00.000Z
+Stopped at: Milestone v0.9 M013 complete; next: /gsd-new-milestone
 Resume file: None
 
 ## Operator Next Steps
 
-- Start Phase 30 with `/gsd-plan-phase 30`
+- Start the next milestone with /gsd-new-milestone

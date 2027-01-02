@@ -22,18 +22,19 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.9 M013 TypeScript execution for durable script goals: in progress.** The v0.2 toolchain modernization shipped
+**v0.9 M013 TypeScript execution for durable script goals: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
 v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, v0.7 M011 (bearer-token
 access boundary) shipped on 2027-01-02, and v0.8 M012 (TypeScript execution via tsc-rs) shipped on
-2027-01-02. Since v0.2, milestones M002–M012 completed build-order
+2027-01-02, and v0.9 M013 (TypeScript execution for durable script goals) shipped on 2027-01-02.
+Since v0.2, milestones M002–M012 completed build-order
 steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API, facade, request logs,
 release tuning, workspace snapshots, an optional bearer-token access boundary and TypeScript PATCH
-through the embedded checker. The repository is on Rust 1.99.1 /
+through the embedded checker; M013 adds TypeScript script goals. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.9 M013 TypeScript execution for durable script goals
+## Current Milestone: v0.9 M013 TypeScript execution for durable script goals (shipped 2027-01-02)
 
 **Goal:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts a TypeScript
 script body, compiles the stored value once at creation with the embedded tsc-rs checker under the
@@ -101,10 +102,10 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}`, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key, 422 `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, and on a clean compile answers 201 and pins the emitted JavaScript in the goal start record
-- [ ] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same ops, `rs3` facade, `console`, logged time/random, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
-- [ ] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
-- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}`, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key, 422 `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, and on a clean compile answers 201 and pins the emitted JavaScript in the goal start record
+- [x] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same ops, `rs3` facade, `console`, logged time/random, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
+- [x] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
+- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -200,4 +201,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after starting milestone v0.9 M013 TypeScript execution for durable script goals*
+*Last updated: 2027-01-02 after completing milestone v0.9 M013 TypeScript execution for durable script goals*
