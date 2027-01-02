@@ -1,5 +1,43 @@
 # Milestones
 
+## v0.8 M012 TypeScript execution via tsc-rs (Shipped: 2027-01-02)
+
+**Delivered:** rs3 executes TypeScript stored in its key/value store through
+`PATCH /v2/typescript/{key}`: the embedded tsc-rs checker type-checks and transpiles the stored value
+under strict ES2022 with script globals for `console` and the typed `rs3` facade, and the emitted
+JavaScript runs on the existing JS pool with the same ops, limits and cluster semantics as
+JavaScript PATCH.
+
+**Phases completed:** 3 phases (27–29), 5 requirements.
+
+**Key accomplishments:**
+- **TypeScript compilation:** `src/checker.rs::compile` reuses the held tsc-rs wasmtime checker,
+  recycling, stats and trap handling with a separate `checker/script-globals.d.ts` declaring only
+  `console` and the typed `rs3` facade, keeping coding-goal `test`/`expect`/`assert` globals
+  unchanged and returning sorted diagnostics or emitted JavaScript.
+- **Route and error contract:** `PATCH /v2/typescript/{key}` reads behind the read barrier, answers
+  404 `not_found` for a missing key, 422 JSON `typescript_error` with
+  `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200
+  `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; checker
+  host faults become 500 `internal`, and the route inherits bearer-token auth and request logging.
+- **Runtime parity and cluster:** the compiled script sees the five store ops, `rs3` facade and
+  `console` with no new sandbox capabilities; Promise/async, cancellation, `js_error`,
+  `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behave as for JavaScript PATCH,
+  key-chain depth counts the TypeScript key as level 1, and cluster writes commit through Raft and
+  survive a leader kill.
+- **Docs and regression:** `Readme.md` and `docs/js-ops.md` document the route, strict ES2022 script
+  rules, typed globals, response shape and errors; existing routes, JS ops/limits, snapshots, git
+  goals, goals/replay, sessions, cluster, sealing, ACP and auth stay unchanged.
+
+**Requirements:** 5/5 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, new in-process route test,
+behavioural integration tests, CI required checks). Changed-Rust mutation testing killed every
+viable mutant (checker 13 caught/2 unviable, route 4 caught, error mapping 3 caught). No human UAT
+pending.
+
+---
+
 ## v0.7 M011 Bearer-token access boundary (Shipped: 2027-01-02)
 
 **Delivered:** rs3 has an optional shared bearer token (`AUTH.TOKEN`) that protects every HTTP

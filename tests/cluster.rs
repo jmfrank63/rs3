@@ -2001,4 +2001,43 @@ mod cluster_snapshots {
         assert_eq!(status, 200);
         assert_eq!(body, bundle);
     }
+
+    #[test]
+    fn a_typescript_write_on_a_cluster_replicates_and_survives_a_leader_kill() {
+        let mut cluster = Cluster::start("ts-cluster", 3);
+        let leader = cluster.leader();
+        let follower = (leader + 1) % cluster.len();
+        let body = json!({ "ts": r#"rs3.insert({ from_ts: "1" }); "written" as string"# });
+        let (status, reply) =
+            cluster.request_status(follower, "POST", "/v2/insert", &body.to_string());
+        assert_eq!(status, 200, "node {follower}: {reply}");
+        let (status, reply) = cluster.request_status(follower, "PATCH", "/v2/typescript/ts", "");
+        assert_eq!(status, 200, "node {follower}: {reply}");
+        let parsed: serde_json::Value = serde_json::from_str(&reply).expect(&reply);
+        assert_eq!(parsed, json!({"key": "ts", "result": "written"}));
+        for node in 0..cluster.len() {
+            let got = cluster.request_when_available(node, "GET", "/v2/key/from_ts", "");
+            let parsed: serde_json::Value = serde_json::from_str(&got).expect(&got);
+            assert_eq!(parsed["value"], "1", "node {node}: {got}");
+        }
+
+        cluster.kill(leader);
+        let survivor = (leader + 1) % cluster.len();
+        let other = (leader + 2) % cluster.len();
+        cluster.request_when_available(
+            survivor,
+            "POST",
+            "/v2/insert",
+            &json!({ "ts2": r#"rs3.insert({ after_kill: "1" }); 42 as number"# }).to_string(),
+        );
+        let (status, reply) = cluster.request_status(survivor, "PATCH", "/v2/typescript/ts2", "");
+        assert_eq!(status, 200, "node {survivor}: {reply}");
+        let parsed: serde_json::Value = serde_json::from_str(&reply).expect(&reply);
+        assert_eq!(parsed, json!({"key": "ts2", "result": "42"}));
+        for (node, key) in [(other, "after_kill"), (other, "from_ts")] {
+            let got = cluster.request_when_available(node, "GET", &format!("/v2/key/{key}"), "");
+            let parsed: serde_json::Value = serde_json::from_str(&got).expect(&got);
+            assert_eq!(parsed["value"], "1", "node {node}: {got}");
+        }
+    }
 }

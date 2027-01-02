@@ -8,7 +8,7 @@
 - ✅ **v0.5 M009 API v2 and operations**: Phases 16-19 (shipped 2027-01-01)
 - ✅ **v0.6 M010 Workspace snapshots and backup**: Phases 20-23 (shipped 2027-01-01)
 - ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
-- 🔄 **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (in progress)
+- ✅ **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (shipped 2027-01-02)
 
 ## Phases
 
@@ -318,16 +318,16 @@ behaviour stays unchanged when no token is configured.
   3. Existing route, JS, snapshot, git, goal, session, cluster and ACP tests pass with the token unset; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
-### 🔄 v0.8 M012 TypeScript execution via tsc-rs (In progress)
+### ✅ v0.8 M012 TypeScript execution via tsc-rs (Shipped: 2027-01-02)
 
 **Milestone Goal:** rs3 executes TypeScript stored in its key/value store through
 `PATCH /v2/typescript/{key}`: the embedded tsc-rs checker type-checks and transpiles the stored
 value, and the emitted JavaScript runs on the existing JS pool with the same store ops, `rs3`
 facade, limits and cluster semantics as JavaScript PATCH.
 
-- [ ] Phase 27: TypeScript compilation through the embedded checker
-- [ ] Phase 28: `PATCH /v2/typescript/{key}` execution and error contract
-- [ ] Phase 29: Documentation and regression checks
+- [x] Phase 27: TypeScript compilation through the embedded checker — completed 2027-01-02
+- [x] Phase 28: `PATCH /v2/typescript/{key}` execution and error contract — completed 2027-01-02
+- [x] Phase 29: Documentation and regression checks — completed 2027-01-02
 
 #### Phase 27: TypeScript compilation through the embedded checker
 
@@ -395,6 +395,6 @@ protection.
 | 24. Token configuration and HTTP bearer boundary | v0.7 | 0/0 | Complete | 2027-01-02 |
 | 25. Raft peer authentication and protected cluster | v0.7 | 0/0 | Complete | 2027-01-02 |
 | 26. ACP token client, documentation and regression | v0.7 | 0/0 | Complete | 2027-01-02 |
-| 27. TypeScript compilation through the embedded checker | v0.8 | 0/0 | Pending | - |
-| 28. `PATCH /v2/typescript/{key}` execution and error contract | v0.8 | 0/0 | Pending | - |
-| 29. Documentation and regression checks | v0.8 | 0/0 | Pending | - |
+| 27. TypeScript compilation through the embedded checker | v0.8 | 0/0 | Complete | 2027-01-02 |
+| 28. `PATCH /v2/typescript/{key}` execution and error contract | v0.8 | 0/0 | Complete | 2027-01-02 |
+| 29. Documentation and regression checks | v0.8 | 0/0 | Complete | 2027-01-02 |

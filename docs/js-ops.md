@@ -9,6 +9,16 @@ time in milliseconds since the Unix epoch) and `op_rs3_random()` (a random
 64-bit unsigned integer), take no argument and return decimal strings; they
 exist so that script goals can be replayed (see Script goals).
 
+`PATCH /v2/typescript/{key}` runs the stored value as TypeScript instead: the
+embedded tsc-rs checker type-checks and transpiles it as one strict ES2022
+script, and the emitted JavaScript runs through the same ops, `rs3` facade,
+limits, sandbox and cluster path described here. TypeScript types are erased
+before execution. The typed script globals are `console` and the `rs3` facade;
+the coding-loop `test`, `expect` and `assert` globals are not declared for
+PATCH scripts. Type and syntax diagnostics answer 422 `typescript_error`
+before any JS job or write runs; runtime errors and limits answer the same
+`js_*` errors as JavaScript PATCH.
+
 Every op takes and returns strings. Errors are ordinary JavaScript exceptions
 that a script can catch with `try`/`catch`. After a nested host fault, every op
 throws `Error: internal error` for the rest of the PATCH. After the nesting

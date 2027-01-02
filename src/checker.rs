@@ -17,7 +17,10 @@ use wasmtime::{
 
 const WASM: &[u8] = include_bytes!("../checker/ts_rust.wasm");
 const GUEST_GLOBALS: &str = include_str!("../checker/guest-globals.d.ts");
+const SCRIPT_GLOBALS: &str = include_str!("../checker/script-globals.d.ts");
 const TSCONFIG: &str = include_str!("../checker/tsconfig.json");
+const GUEST_GLOBALS_PATH: &str = "/guest-globals.d.ts";
+const SCRIPT_GLOBALS_PATH: &str = "/script-globals.d.ts";
 const ROOT: &str = "/app";
 /// Linear memory one instance may grow to; going past it traps the check.
 const MEMORY_LIMIT: usize = 512 << 20;
@@ -419,22 +422,23 @@ fn map_diagnostic(raw: RawDiagnostic) -> Diagnostic {
 
 fn rooted(name: &str) -> Result<String, CheckerError> {
     let path = format!("/{}", name.trim_start_matches('/'));
-    if !path.ends_with(".ts") || path == "/guest-globals.d.ts" {
+    if !path.ends_with(".ts") || path == GUEST_GLOBALS_PATH || path == SCRIPT_GLOBALS_PATH {
         return Err(CheckerError::BadFile(path));
     }
     Ok(format!("{ROOT}{path}"))
 }
 
-/// The project: tsconfig listing every file, the trusted test globals, then the submitted files.
-fn project(files: &[(String, String)]) -> Result<BTreeMap<String, String>, CheckerError> {
+/// The project: tsconfig listing every file, the chosen trusted globals, then the submitted files.
+fn project(
+    files: &[(String, String)],
+    globals: &str,
+    globals_path: &str,
+) -> Result<BTreeMap<String, String>, CheckerError> {
     let mut project = BTreeMap::new();
     for (name, text) in files {
         project.insert(rooted(name)?, text.clone());
     }
-    project.insert(
-        format!("{ROOT}/guest-globals.d.ts"),
-        GUEST_GLOBALS.to_string(),
-    );
+    project.insert(format!("{ROOT}{globals_path}"), globals.to_string());
     let mut config: serde_json::Value =
         serde_json::from_str(TSCONFIG).map_err(|e| CheckerError::BadOutput(e.to_string()))?;
     config["files"] = project.keys().cloned().collect::<Vec<_>>().into();
@@ -516,7 +520,38 @@ fn trapped_check() -> CheckOutput {
 /// Type-check `files` (path, text) as one project and emit their JavaScript. An error drops the
 /// held instance, so the next call starts fresh; a trap is retried once on a fresh instance.
 pub fn check(files: &[(String, String)]) -> Result<CheckOutput, CheckerError> {
-    let project = project(files)?;
+    let project = project(files, GUEST_GLOBALS, GUEST_GLOBALS_PATH)?;
+    check_project(project)
+}
+
+/// The result of compiling one TypeScript PATCH script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompileResult {
+    /// The emitted JavaScript to execute.
+    Js(String),
+    /// Type or syntax diagnostics; the script must not run.
+    Diagnostics(Vec<Diagnostic>),
+}
+
+/// Compile one TypeScript PATCH source with the script globals (`console` and the `rs3` facade).
+/// A clean source emits JavaScript; any diagnostic refuses execution.
+pub fn compile(source: &str) -> Result<CompileResult, CheckerError> {
+    let files = vec![("guest.ts".to_string(), source.to_string())];
+    let project = project(&files, SCRIPT_GLOBALS, SCRIPT_GLOBALS_PATH)?;
+    let out = check_project(project)?;
+    if !out.diagnostics.is_empty() {
+        return Ok(CompileResult::Diagnostics(out.diagnostics));
+    }
+    match out.js {
+        Some(js) => Ok(CompileResult::Js(js)),
+        None => Err(CheckerError::BadOutput(
+            "checker emitted no JavaScript".into(),
+        )),
+    }
+}
+
+/// Run one prepared project through the held checker instance.
+fn check_project(project: BTreeMap<String, String>) -> Result<CheckOutput, CheckerError> {
     let mut slot = HELD.lock().unwrap_or_else(PoisonError::into_inner);
     let recycle_after = *RECYCLE_AFTER.get().unwrap_or(&50);
     let held = slot.take().filter(|held| held.runs < recycle_after);
@@ -657,6 +692,7 @@ mod tests {
         assert!(check(&one("/notes.txt", "x")).is_err());
         assert!(check(&one("/tsconfig.json", "{}")).is_err());
         assert!(check(&one("/guest-globals.d.ts", "")).is_err());
+        assert!(check(&one("/script-globals.d.ts", "")).is_err());
     }
 
     #[test]

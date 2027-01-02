@@ -4,6 +4,7 @@
 //! with content type `application/json` and a status chosen per variant. The
 //! codes are `not_found` (404), `malformed_json` (400), `invalid_input` (422),
 //! `js_error` (422, the message is only the JS exception message),
+//! `typescript_error` (422, the message lists TypeScript diagnostics),
 //! `js_depth_limit` (422, the message names the limit and the PATCH key chain),
 //! `js_timeout` (504, the message names the execution limit in milliseconds)
 //! `js_heap_limit` (422, the message names the heap limit in bytes),
@@ -38,6 +39,9 @@ pub enum ApiError {
     /// Carries only the JS exception message; the stack went to stderr.
     #[error("{0}")]
     JsError(String),
+    /// A TypeScript source failed to type-check or parse. Carries the diagnostic list.
+    #[error("{0}")]
+    TypeScriptError(String),
     /// A PATCH chain exceeded the nesting depth limit. Carries the message
     /// naming the limit and the key chain.
     #[error("{0}")]
@@ -178,6 +182,7 @@ impl ApiError {
             | ApiError::JsTimeout(_)
             | ApiError::JsHeapLimit(_)
             | ApiError::JsBusy(_) => js_code(self),
+            ApiError::TypeScriptError(_) => "typescript_error",
             ApiError::GoalsUnavailable => "goals_unavailable",
             ApiError::Unavailable => "unavailable",
             ApiError::FragmentsUnavailable => "fragments_unavailable",
@@ -222,7 +227,7 @@ impl ResponseError for ApiError {
             ApiError::Store(StoreError::MalformedJson(_)) => StatusCode::BAD_REQUEST,
             ApiError::Store(StoreError::InvalidInput(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Store(StoreError::Storage(_)) => StatusCode::INTERNAL_SERVER_ERROR,
-            ApiError::JsError(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::JsError(_) | ApiError::TypeScriptError(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::JsDepthLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::JsTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
             ApiError::JsHeapLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,

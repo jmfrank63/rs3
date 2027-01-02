@@ -80,6 +80,7 @@ mod tests {
             ("GET", "/v2/list", String::new()),
             ("POST", "/v2/insert", insert.clone()),
             ("GET", "/v2/key/nope", String::new()),
+            ("PATCH", "/v2/typescript/probe", String::new()),
             ("GET", "/v2/snapshots", String::new()),
             ("PUT", "/v2/snapshots/probe", bundle.clone()),
             ("GET", "/v2/snapshots/probe", String::new()),
@@ -158,6 +159,14 @@ mod tests {
         let (status, body) =
             server.request_status_with_authorization("GET", "/key/ran", "", Some(&bearer(TOKEN)));
         assert_eq!((status, body.as_str()), (200, r#""1""#));
+        let (status, body) = server.request_status_with_authorization(
+            "PATCH",
+            "/v2/typescript/probe",
+            "",
+            Some(&bearer(TOKEN)),
+        );
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""result":"ok""#), "{body}");
         let (status, body) = server.request_status_with_authorization(
             "PUT",
             "/v2/snapshots/probe",
