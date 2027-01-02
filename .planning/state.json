@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.9",
+  "milestone": "v1.0",
   "phases": [
     {
       "number": "1",
@@ -162,12 +162,27 @@
       "number": "32",
       "name": "Documentation and regression checks",
       "status": "complete"
+    },
+    {
+      "number": "33",
+      "name": "Deterministic store commits on key/value writes",
+      "status": "pending"
+    },
+    {
+      "number": "34",
+      "name": "Read-only serving, cluster replication, restart and sealing",
+      "status": "pending"
+    },
+    {
+      "number": "35",
+      "name": "Documentation and regression checks",
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd-autonomous",
+    "label": "Run the milestone phases",
+    "reason": "Milestone v1.0 M014 planning is complete"
   },
-  "updated_at": "2027-01-02T09:20:00.000Z"
+  "updated_at": "2027-01-02T12:35:00.000Z"
 }

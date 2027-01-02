@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.9
-milestone_name: M013 TypeScript execution for durable script goals
-status: Milestone v0.9 complete
-last_updated: "2027-01-02T09:20:00.000Z"
+milestone: v1.0
+milestone_name: M014 Git-backed store history
+status: planning
+last_updated: "2027-01-02T12:35:00.000Z"
 last_activity: 2027-01-02
 progress:
   total_phases: 3
-  completed_phases: 3
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.9 M013 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Milestone v1.0 M014 planning; run the phases with `/gsd-autonomous`.
 
 ## Current Position
 
-Phase: Milestone v0.9 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-02 — Milestone v0.9 completed (phases 30–32, 4 requirements)
+Status: Defining requirements
+Last activity: 2027-01-02 — Milestone v1.0 started
 
 ## Performance Metrics
 
@@ -101,6 +101,9 @@ Decisions carried into the next milestone:
 - M013 adds a `typescript` body to `POST /goals`: the stored value is compiled once at creation
   with the same checker and script globals, and the emitted JavaScript is pinned in the goal start
   record and runs as a durable script goal.
+- M014 adds a deterministic replicated git history of the key/value store: every durable key/value
+  write appends a commit to repository `store` with `store.json` holding the sorted current
+  entries, served read-only through `/git/store`.
 
 ### Pending Todos
 
@@ -152,10 +155,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-02T09:20:00.000Z
-Stopped at: Milestone v0.9 M013 complete; next: /gsd-new-milestone
+Last session: 2027-01-02T12:35:00.000Z
+Stopped at: Milestone v1.0 M014 started; next: /gsd-autonomous
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Run the M014 phases with /gsd-autonomous

@@ -22,29 +22,31 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.9 M013 TypeScript execution for durable script goals: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
+**v1.0 M014 Git-backed store history: in progress.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
 v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, v0.7 M011 (bearer-token
 access boundary) shipped on 2027-01-02, and v0.8 M012 (TypeScript execution via tsc-rs) shipped on
-2027-01-02, and v0.9 M013 (TypeScript execution for durable script goals) shipped on 2027-01-02.
-Since v0.2, milestones M002–M012 completed build-order
+2027-01-02, v0.9 M013 (TypeScript execution for durable script goals) shipped on 2027-01-02.
+Since v0.2, milestones M002–M013 completed build-order
 steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API, facade, request logs,
 release tuning, workspace snapshots, an optional bearer-token access boundary and TypeScript PATCH
-through the embedded checker; M013 adds TypeScript script goals. The repository is on Rust 1.99.1 /
+through the embedded checker; M013 adds TypeScript script goals; M014 adds a replicated read-only
+git history of the key/value store. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.9 M013 TypeScript execution for durable script goals (shipped 2027-01-02)
+## Current Milestone: v1.0 M014 Git-backed store history
 
-**Goal:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts a TypeScript
-script body, compiles the stored value once at creation with the embedded tsc-rs checker under the
-same strict ES2022 rules and script globals as `PATCH /v2/typescript/{key}`, pins the emitted
-JavaScript in the goal start record, and runs it with the same durability, replay, limits, cluster,
-failover and sealing behaviour as a JavaScript script goal.
+**Goal:** rs3 keeps a git-backed history of its key/value store: every committed key/value write
+also appends one deterministic commit to a replicated read-only git repository `store` with
+`store.json` holding the sorted current entries, served for `git clone` through the existing
+`/git/store` dumb HTTP routes and replicated with the store through Raft, restart, snapshot
+catch-up, failover and sealing.
 
 **Target features:**
-- create a TypeScript script goal from a stored key with 404/422 diagnostics and pinned JavaScript (TSG-01);
-- durable execution parity: ops, facade, logged time/random, limits, cancellation, restart replay, cluster, failover and sealing (TSG-02);
+- deterministic store commits on committed key/value writes (STR-01);
+- replication, durability, failover, snapshot catch-up and sealing with the store history (STR-02);
+- read-only `/git/store` clone serving with auth, 405 and 404 rules (STR-03);
 - docs and regression coverage for unchanged behaviour (DOCS-01, REG-01).
 
 ## Next Milestone Goals
@@ -52,9 +54,8 @@ failover and sealing behaviour as a JavaScript script goal.
 These are defined with `/gsd-new-milestone`. The candidates are already tracked as v2 requirements in `milestones/v0.2-REQUIREMENTS.md`:
 
 - **Agentic-coding features:**
-  - a git-backed store (FUT-01);
   - VS Code / LSP-style access (FUT-02);
-  - serving git repositories over HTTP (FUT-04).
+  - the agent-OS t3os node profile (RS-28).
 - **JS runtime hardening:**
   - a startup snapshot (JSHD-04), deferred from M008.
 - **Operations and API follow-ups:**
@@ -102,10 +103,11 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **TSG-01**: `POST /goals` accepts `{"priority":<i64>,"typescript":"<key>"}`, reads the stored value behind the read barrier, answers 404 `not_found` for a missing key, 422 `typescript_error` with the same deterministic diagnostics as `PATCH /v2/typescript/{key}` before any goal, JS job or write, and on a clean compile answers 201 and pins the emitted JavaScript in the goal start record
-- [x] **TSG-02**: A valid TypeScript script goal runs the pinned emitted JavaScript on the existing JS pool with the same ops, `rs3` facade, `console`, logged time/random, limits, cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and sealing as a JavaScript script goal; changing or deleting the key after creation changes nothing
-- [x] **DOCS-01**: `Readme.md` documents the `typescript` goal body, its 404/422/401 answers, pinned JavaScript and shared script globals; `docs/js-ops.md` explains TypeScript script goals compile to JavaScript with the same ops, facade, limits and sandbox
-- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **STR-01**: Every successful durable key/value write (`Put` with entries or `Remove`) updates the store and appends one deterministic commit to repository `store` in the same redb transaction, with `store.json` holding the sorted JSON array of all entries, fixed author/message and parent chaining; failed/refused writes and empty inserts add no commit
+- [ ] **STR-02**: The store history replicates through Raft and stays consistent with the store across restart, leader-kill failover, snapshot catch-up and sealing; every node commits the same head id and object bytes for the same write sequence
+- [ ] **STR-03**: The existing read-only `/git/{repo}` routes serve `/git/store` so a real `git clone` checks out `store.json` and the full commit history, with the read barrier, 405 on writes, 404 on unknown/unsafe paths, bearer-token auth and 503 without `STORAGE.PATH`
+- [ ] **DOCS-01**: `Readme.md` documents the `store` repository, `store.json`, deterministic commits, clone example and limits; `docs/distributed-design.md` records the git-backed store history decision
+- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, goal git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -117,6 +119,8 @@ Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md
 - Changing legacy v0 response bodies and the `/v2` store contract — backwards compatibility requirement
 - Imports, exports or ES modules, Node APIs, `fetch`, filesystem or network access in script goals — out of scope of the TypeScript goal
 - Changing legacy `/key/{key}` or `/v2/key/{key}` JavaScript PATCH semantics, TypeScript in generation or coding goals, recompiling on each worker attempt, or exposing checker configuration — out of scope of the M013 brief
+- Replacing the redb store or the journal with git, pruning old commits, branches or tags, or smart HTTP upload — out of scope of the M014 brief
+- Changing the goal repository layout or `/git/goal-{id}` behaviour — out of scope of the M014 brief
 - TLS, per-user accounts, token rotation, external identity providers or new dependencies — out of scope of the access-boundary brief
 - Changing the running systemd unit on oc-bastion — running-server changes wait for the owner
 - Workspace split into multiple crates — single binary crate unless clearly justified (each extra test binary re-links V8)
@@ -201,4 +205,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after completing milestone v0.9 M013 TypeScript execution for durable script goals*
+*Last updated: 2027-01-02 after starting milestone v1.0 M014 Git-backed store history*
