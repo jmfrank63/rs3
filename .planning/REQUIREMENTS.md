@@ -1,27 +1,26 @@
 # Requirements: rs3
 
 **Defined:** 2027-01-02
-**Core Value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies — while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics. For M011 it adds an optional shared bearer-token access boundary across HTTP, Raft and the ACP client.
+**Core Value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies — while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics. For M012 it adds TypeScript PATCH through the embedded tsc-rs checker with the same ops, facade, limits and cluster semantics as JavaScript PATCH.
 
 ## v1 Requirements
 
-Requirements for milestone v0.7 (M011: Bearer-token access boundary), from the brief
-`.planning/gsd2/M-bearer-token-access.md`. Each maps to exactly one roadmap phase.
+Requirements for milestone v0.8 (M012: TypeScript execution via tsc-rs), from the brief
+`.planning/gsd2/M-typescript-execution.md`. Each maps to exactly one roadmap phase.
 
-### Token configuration and HTTP boundary
+### TypeScript compilation
 
-- [x] **AUTH-01**: `AUTH.TOKEN` is an optional shared token read like the other dotted keys; unset keeps every existing behaviour unchanged, a set token must be 1–256 visible ASCII bytes or startup fails naming `AUTH.TOKEN`, and the token never appears in logs, `Debug`, error bodies or command lines
-- [x] **AUTH-02**: With a token set, every HTTP route (legacy, `/v2`, snapshots, git, goals, sessions, ACP and Raft) requires `Authorization: Bearer <token>` and otherwise answers 401 JSON `unauthorized` with `WWW-Authenticate: Bearer` before any handler, write or JS job; the correct token keeps the exact existing behaviour
+- [ ] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
 
-### Cluster and client
+### HTTP route and runtime
 
-- [x] **AUTH-03**: Raft peer RPCs and fragment downloads send the bearer token, `/raft/*` requires it, and a cluster whose nodes share the token elects, replicates, snapshots, seals and fails over; missing or wrong tokens answer 401 and change nothing
-- [x] **AUTH-04**: `rs3 acp` reads and validates `AUTH.TOKEN`, sends the bearer header on every node request, and works against a protected node or cluster; an invalid token fails startup and a missing or wrong one is refused with 401
+- [ ] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
+- [ ] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
 
 ### Documentation and regression
 
-- [x] **DOCS-01**: `Readme.md` documents `AUTH.TOKEN` sources, default off, validation, the `Authorization: Bearer` header, the 401 `unauthorized` JSON body and `WWW-Authenticate` header, cluster and ACP use and the plaintext-HTTP warning; `docs/distributed-design.md` records the access boundary
-- [x] **REG-01**: With `AUTH.TOKEN` unset, existing v0 and `/v2` routes, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing and ACP keep working unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
+- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -35,18 +34,22 @@ Deferred to a later milestone; tracked in `.planning/PROJECT.md` and the RS trac
 
 - **OPS-03**: Extra CI jobs, blocked because `.github/workflows/ci.yml` is pinned and agent rules forbid editing it
 - **FUT-02**: VS Code / LSP-style access to the store
+- **FUT-01**: Store trait with a git-backed storage backend
 
 ## Out of Scope
 
-Explicitly excluded from M011. Documented to prevent scope creep.
+Explicitly excluded from M012. Documented to prevent scope creep.
 
 | Feature | Reason |
 |---------|--------|
-| TLS or encryption | Separate work; the token travels over plaintext HTTP and needs a trusted network or proxy |
-| Per-user accounts, roles or external identity providers | A single shared token is the minimal fleet precondition |
-| Token rotation or multiple active tokens | Not needed for the first boundary |
+| Imports, exports or ES modules in PATCH scripts | PATCH runs one classic script; modules need a loader and path policy |
+| Node APIs, `fetch`, filesystem or network access | The PATCH sandbox has no such capabilities and keeps them off |
+| Changing legacy `/key/{key}` or `/v2/key/{key}` JavaScript PATCH semantics | Backwards compatibility; the TypeScript route is additive |
+| TypeScript in script goals | Goals use their own coding loop and checker contract |
+| Exposing checker configuration or custom tsconfig | Fixed strict ES2022 keeps checks deterministic; no new configuration surface |
+| Type declarations for every raw `Deno.core` op or test globals | Script globals cover `console` and the `rs3` facade; raw ops stay available at run time |
+| TLS, per-user accounts or token rotation | Out of scope of the access boundary |
 | Changing the running systemd unit on oc-bastion | Running-server changes wait for the owner |
-| Changing the store, snapshot, goal or cluster protocols | Only the access boundary is added |
 | `OPS-03` extra CI jobs | `.github/workflows/ci.yml` is pinned by the repository guards and the agent rules forbid editing it |
 
 ## Traceability
@@ -55,18 +58,17 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 24 | Complete |
-| AUTH-02 | Phase 24 | Complete |
-| AUTH-03 | Phase 25 | Complete |
-| AUTH-04 | Phase 26 | Complete |
-| DOCS-01 | Phase 26 | Complete |
-| REG-01 | Phase 26 | Complete |
+| TS-01 | Phase 27 | Pending |
+| TS-02 | Phase 28 | Pending |
+| TS-03 | Phase 28 | Pending |
+| DOCS-01 | Phase 29 | Pending |
+| REG-01 | Phase 29 | Pending |
 
 **Coverage:**
-- v1 requirements: 6 total
-- Mapped to phases: 6
+- v1 requirements: 5 total
+- Mapped to phases: 5
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2027-01-02*
-*Last updated: 2027-01-02 after completing milestone v0.7 M011*
+*Last updated: 2027-01-02 after initial definition*
