@@ -10,6 +10,7 @@
 - ✅ **v0.7 M011 Bearer-token access boundary**: Phases 24-26 (shipped 2027-01-02)
 - ✅ **v0.8 M012 TypeScript execution via tsc-rs**: Phases 27-29 (shipped 2027-01-02)
 - ✅ **v0.9 M013 TypeScript execution for durable script goals**: Phases 30-32 (shipped 2027-01-02)
+- 🔄 **v1.0 M014 Git-backed store history**: Phases 33-35 (in progress)
 
 ## Phases
 
@@ -411,6 +412,52 @@ replay, limits, cluster, failover and sealing behaviour as a JavaScript script g
   2. Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, git goals, generation/script/coding goals, replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
 **Plans**: TBD
 
+### 🔄 v1.0 M014 Git-backed store history (In progress)
+
+**Milestone Goal:** rs3 keeps a git-backed history of its key/value store: every committed
+key/value write also appends one deterministic commit to a replicated read-only git repository
+`store` with `store.json` holding the sorted current entries, served for `git clone` through the
+existing `/git/store` dumb HTTP routes and replicated with the store through Raft, restart,
+snapshot catch-up, failover and sealing.
+
+- [ ] Phase 33: Deterministic store commits on key/value writes
+- [ ] Phase 34: Read-only serving, cluster replication, restart and sealing
+- [ ] Phase 35: Documentation and regression checks
+
+#### Phase 33: Deterministic store commits on key/value writes
+
+**Goal**: Every successful durable key/value write also appends one deterministic commit to the
+replicated `store` repository with the sorted current entries in `store.json`.
+**Depends on**: Phase 32 (v0.9 archive)
+**Requirements**: [STR-01]
+**Success Criteria** (what must be TRUE):
+  1. A durable `Put` with at least one pair or a `Remove` updates the redb `kv` table and appends exactly one commit to repository `store` in the same transaction, with fixed author/committer `rs3 <rs3@localhost> 0 +0000`, fixed message, a root commit first and the previous head as parent later, and only the new objects added.
+  2. The commit tree holds one file `store.json` with the compact sorted JSON array of all `[key, value]` pairs after the write; keys and values with quotes, backslashes, newlines, slashes and non-ASCII text round-trip; two fresh durable stores applying the same write sequence produce the same head id and object bytes.
+  3. Failed, refused or invalid writes and empty insert batches add no commit and change neither the store nor the repository; the in-memory store is unchanged and has no repository; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 34: Read-only serving, cluster replication, restart and sealing
+
+**Goal**: `/git/store` serves the store history read-only, and the history replicates and
+survives restart, snapshot catch-up, failover and sealing together with the store contents.
+**Depends on**: Phase 33
+**Requirements**: [STR-02, STR-03]
+**Success Criteria** (what must be TRUE):
+  1. `GET /git/store/info/refs`, `GET /git/store/HEAD` and loose object paths answer from the existing route; a real `git clone http://<host>:<port>/git/store` checks out `store.json` equal to the current store and shows one commit per successful write in order; POST/PUT/DELETE answer 405, unknown repositories/objects/unsafe paths answer 404, auth answers 401 with `WWW-Authenticate: Bearer` without the right token and 503 without `STORAGE.PATH`.
+  2. On a cluster, writes on a follower and script goal writes replicate the same store head and object bytes to every node, a clone through another node matches after the read barrier, and a leader kill leaves the history cloneable.
+  3. With `STORAGE.PATH`, a restart after `kill -9` keeps the history cloneable; a lagging node catching up from a Raft snapshot and a sealed goal keep `store.json` and the store view consistent; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
+#### Phase 35: Documentation and regression checks
+
+**Goal**: Docs cover the git-backed store history and all existing behaviour remains unchanged.
+**Depends on**: Phase 34
+**Requirements**: [DOCS-01, REG-01]
+**Success Criteria** (what must be TRUE):
+  1. `Readme.md` documents repository `store`, `/git/store`, the `store.json` format, deterministic commits and fixed identity, parent chain, one commit per successful write, empty/failed no-ops, a `git clone` example, read-only/auth/`STORAGE.PATH` rules and limits; `docs/distributed-design.md` records the git-backed store history decision and bounds.
+  2. Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, goal git repositories, generation/script/coding goals, replay, sessions, cluster sealing, ACP and auth tests pass unchanged; `scripts/quality.sh quick` passes and changed-Rust mutants are killed.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -447,3 +494,6 @@ replay, limits, cluster, failover and sealing behaviour as a JavaScript script g
 | 30. TypeScript script-goal creation and diagnostics | v0.9 | 0/0 | Complete | 2027-01-02 |
 | 31. Durable TypeScript script-goal execution | v0.9 | 0/0 | Complete | 2027-01-02 |
 | 32. Documentation and regression checks | v0.9 | 0/0 | Complete | 2027-01-02 |
+| 33. Deterministic store commits on key/value writes | v1.0 | 0/0 | Pending | - |
+| 34. Read-only serving, cluster replication, restart and sealing | v1.0 | 0/0 | Pending | - |
+| 35. Documentation and regression checks | v1.0 | 0/0 | Pending | - |
