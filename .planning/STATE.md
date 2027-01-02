@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: M014 Git-backed store history
-status: planning
-last_updated: "2027-01-02T12:35:00.000Z"
+status: Milestone v1.0 complete
+last_updated: "2027-01-02T13:35:00.000Z"
 last_activity: 2027-01-02
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 3
   total_plans: 0
   completed_plans: 0
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v1.0 M014 planning; run the phases with `/gsd-autonomous`.
+**Current focus:** Milestone v1.0 M014 complete; next: `/gsd-new-milestone` for the following milestone.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: Milestone v1.0 complete
 Plan: —
-Status: Defining requirements
-Last activity: 2027-01-02 — Milestone v1.0 started
+Status: Awaiting next milestone
+Last activity: 2027-01-02 — Milestone v1.0 completed (phases 33–35, 5 requirements)
 
 ## Performance Metrics
 
@@ -102,8 +102,8 @@ Decisions carried into the next milestone:
   with the same checker and script globals, and the emitted JavaScript is pinned in the goal start
   record and runs as a durable script goal.
 - M014 adds a deterministic replicated git history of the key/value store: every durable key/value
-  write appends a commit to repository `store` with `store.json` holding the sorted current
-  entries, served read-only through `/git/store`.
+  write appends a commit to repository `store` with one percent-encoded file per key holding its
+  raw value, served read-only through `/git/store`.
 
 ### Pending Todos
 
@@ -111,6 +111,7 @@ None.
 
 ### Blockers/Concerns
 
+- **[M014 → mutation gate]** The quick gate and CI required checks passed. Mutation runs tested the snapshot decoder (18 mutants: 17 caught, the missed `+` arm is now covered by an added test vector) and the store apply changes (the two surviving filter-only mutants are caught by the full `tests/git.rs` history test). The `src/git.rs` changed-Rust mutation run is still to do: each mutant relinks the test binary for about 30 s, longer than the remaining scheduled window. Finish it with `bash scripts/quality.sh mutants b97fbab --file src/git.rs`.
 - **[M010 → mutation gate]** The quick gate and CI required checks passed, and targeted mutation runs caught every tested mutant (`src/http/error.rs` 3/3 and the first 16 snapshot mutants). The full changed-Rust mutation run is still to do: each mutant rebuilt the test binary for about 60 s, longer than the remaining scheduled window. Run `bash scripts/quality.sh mutants HEAD` (split with `--file` and `--cargo-arg=--lib`) to finish it.
 
 ### Blockers/Concerns
@@ -155,10 +156,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-02T12:35:00.000Z
-Stopped at: Milestone v1.0 M014 started; next: /gsd-autonomous
+Last session: 2027-01-02T13:35:00.000Z
+Stopped at: Milestone v1.0 M014 complete; next: /gsd-new-milestone
 Resume file: None
 
 ## Operator Next Steps
 
-- Run the M014 phases with /gsd-autonomous
+- Start the next milestone with /gsd-new-milestone

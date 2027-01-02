@@ -44,6 +44,20 @@ Raft snapshot receives them with the rest of the state. Clients upload with `PUT
 by downloading `/bundle` and running `git clone`. Names, the bundle header and the 512 KiB limit are validated
 before a command is proposed.
 
+## Git-backed store history
+
+Every committed key/value change is also recorded as a commit in the replicated git repository
+`store`. The commit and the `kv` change commit in the same redb transaction: the tree holds one
+file per key, named by the percent-encoded key bytes with the raw value bytes as content, sorted
+by file name, with fixed author and committer `rs3 <rs3@localhost> 0 +0000` and the fixed
+message `store update`, chained from the previous `store` head. Failed or refused writes and an
+empty insert add no commit; unchanged value blobs are reused from the `git_objects` table rather
+than recompressed. The loose objects and the `store` ref live in the same replicated
+`git_objects` / `git_refs` tables as the goal repositories, travel in Raft state-machine
+snapshots and are served read-only by the dumb HTTP `/git/store` routes behind the read barrier.
+redb remains the live store and journal; history is never pruned, and only `refs/heads/main`
+moves.
+
 ## Access boundary
 
 `AUTH.TOKEN` configures one optional shared bearer token of 1 to 256 visible ASCII bytes; unset keeps

@@ -151,7 +151,14 @@ pub fn encode_bundle(bytes: &[u8]) -> String {
 }
 
 fn b64_value(byte: u8) -> Option<u32> {
-    B64.iter().position(|&c| c == byte).map(|i| i as u32)
+    match byte {
+        b'A'..=b'Z' => Some(u32::from(byte - b'A')),
+        b'a'..=b'z' => Some(u32::from(byte - b'a') + 26),
+        b'0'..=b'9' => Some(u32::from(byte - b'0') + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
 }
 
 fn padding(chunk: &[u8; 4], last: bool) -> Option<usize> {
@@ -434,6 +441,7 @@ mod tests {
             b"fo",
             b"foo",
             b"foobar",
+            b"\xfb",
             &[0u8, 1, 2, 253, 254, 255],
         ] {
             assert_eq!(
