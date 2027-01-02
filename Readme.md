@@ -312,6 +312,33 @@ as on the legacy routes. Legacy routes keep their exact responses.
 | `GET /v2/key/a` | — | 200 | `{"key":"a","value":"1"}` |
 | `DELETE /v2/key/a` | — | 200 | `{"key":"a","value":"1"}` (the removed value) |
 | `PATCH /v2/key/m` | — | 200 | `{"key":"m","result":"120"}` (`result` is `String(value)`) |
+| `PATCH /v2/typescript/k` | — | 200 | `{"key":"k","result":"120"}` (the stored value is TypeScript) |
+
+### TypeScript PATCH
+
+`PATCH /v2/typescript/{key}` reads the stored value as one strict ES2022
+TypeScript script, compiles it to JavaScript with the embedded tsc-rs checker
+(the same checker coding goals use) and runs the emitted JavaScript on the JS
+pool. It shares the five store ops, the `rs3` facade and all limits with
+`PATCH /v2/key/{key}`; TypeScript-specific syntax (type annotations,
+interfaces, type aliases, enums, generics and `as` assertions) is erased
+before execution. A script is one classic script file: imports, exports and ES
+modules are not supported, and there is no Node API, `fetch`, filesystem or
+network access. The typed globals are `console` and the `rs3` facade; raw
+`Deno.core.ops.op_rs3_*` calls stay available at run time but are not
+declared.
+
+```sh
+curl -s -X POST http://127.0.0.1:5000/v2/insert -d '{"typed":"const n: number = 6 * 20; n"}'
+curl -s -X PATCH http://127.0.0.1:5000/v2/typescript/typed
+```
+
+The second command prints `{"key":"typed","result":"120"}`. Type or syntax
+diagnostics answer 422 `typescript_error` before any JS job runs or any write
+happens; a missing key answers 404 `not_found`, and runtime errors, Promises,
+timeouts, heap limits, depth limits, the queue and cluster commits behave
+exactly as on `PATCH /v2/key/{key}`. With `AUTH.TOKEN` set, the route requires
+the same bearer token as every other route.
 
 Errors have the same `{"error","message"}` bodies and statuses as the legacy
 routes, for example `404 {"error":"not_found","message":"key not found: a"}`.
@@ -329,6 +356,7 @@ Errors from rs3 have `content-type: application/json` and the body
 | 422 | `invalid_input` | `POST /insert` with `[1]` | `{"error":"invalid_input","message":"invalid input: insert body must be a JSON object"}` |
 | 422 | `invalid_input` | `POST /insert` with `{"a":1}` | `{"error":"invalid_input","message":"invalid input: value for key a must be a string"}` |
 | 422 | `js_error` | PATCH of `throw new Error("boom")` | `{"error":"js_error","message":"Uncaught Error: boom"}` |
+| 422 | `typescript_error` | PATCH `/v2/typescript/k` with the stored value `const x: number = "a";` | `{"error":"typescript_error","message":"typescript error: /guest.ts:1:7 TS2322: Type 'string' is not assignable to type 'number'."}` |
 | 422 | `js_error` | PATCH of `let a = ;` | `{"error":"js_error","message":"Uncaught SyntaxError: Unexpected token ';'"}` |
 | 422 | `js_depth_limit` | PATCH of `me` = `Deno.core.ops.op_rs3_patch("me")` | `{"error":"js_depth_limit","message":"PATCH nesting depth limit (4) exceeded: me -> me -> me -> me -> me"}` |
 | 422 | `js_heap_limit` | PATCH of an allocating script `let a = []; while (true) a.push("x".repeat(1 << 20))` | `{"error":"js_heap_limit","message":"script exceeded the 67108864 byte heap limit"}` |

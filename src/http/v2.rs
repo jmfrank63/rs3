@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::error::ApiError;
 use super::{kv, run_patch};
+use crate::checker::{self, CompileResult, Diagnostic};
 use crate::state::AppState;
 use crate::store::{Command, Response, StoreError, legacy};
 
@@ -16,7 +17,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .service(list)
         .service(get_key)
         .service(delete_key)
-        .service(patch_key);
+        .service(patch_key)
+        .service(patch_typescript_key);
 }
 
 /// `GET /v2/` answers a plain JSON welcome object.
@@ -99,6 +101,44 @@ pub async fn patch_key(
     kv::read_barrier(&state).await?;
     let source = state.store.get(&key)?;
     let result = run_patch(&state, key.clone(), source).await?;
+    Ok(HttpResponse::Ok().json(json!({"key": key, "result": result})))
+}
+
+/// Format diagnostics as the `typescript_error` message, one entry per diagnostic in order.
+fn diagnostics_message(diagnostics: &[Diagnostic]) -> String {
+    let entries: Vec<String> = diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{}:{}:{} TS{}: {}",
+                d.file, d.line, d.column, d.code, d.message
+            )
+        })
+        .collect();
+    format!("typescript error: {}", entries.join("; "))
+}
+
+/// `PATCH /v2/typescript/{key}` compiles the stored TypeScript value and runs the emitted
+/// JavaScript on the JS pool, with the same limits and cluster semantics as `PATCH /v2/key/{key}`.
+#[patch("/v2/typescript/{key}")]
+pub async fn patch_typescript_key(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let key = path.into_inner();
+    kv::read_barrier(&state).await?;
+    let source = state.store.get(&key)?;
+    let script = match checker::compile(&source) {
+        Ok(CompileResult::Js(js)) => js,
+        Ok(CompileResult::Diagnostics(diagnostics)) => {
+            return Err(ApiError::TypeScriptError(diagnostics_message(&diagnostics)));
+        }
+        Err(error) => {
+            eprintln!("error: checker failure: {error}");
+            return Err(ApiError::Internal);
+        }
+    };
+    let result = run_patch(&state, key.clone(), script).await?;
     Ok(HttpResponse::Ok().json(json!({"key": key, "result": result})))
 }
 
