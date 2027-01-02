@@ -242,6 +242,10 @@ mod tests {
         let debug = format!("{token:?}");
         assert!(debug.contains("redacted"), "{debug}");
         assert!(!debug.contains("abc"), "{debug}");
+        let longest = "a".repeat(256);
+        let longest_token = rs3::config::AuthToken::parse(longest.as_str()).unwrap();
+        assert!(longest_token.matches(longest.as_str()));
+        assert!(rs3::config::AuthToken::parse("a".repeat(257)).is_err());
         for bad in ["", "a b", "café"] {
             let error = rs3::config::AuthToken::parse(bad).unwrap_err();
             assert!(error.contains("AUTH.TOKEN"), "{error}");
