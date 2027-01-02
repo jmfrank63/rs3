@@ -22,25 +22,26 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.6 M010 Workspace snapshots and backup: shipped 2027-01-01.** The v0.2 toolchain modernization shipped
+**v0.7 M011 Bearer-token access boundary: in progress.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
-hardening) shipped on 2027-01-01, and v0.5 M009 (API v2 and operations) shipped on 2027-01-01. Since
-v0.2, milestones M002–M009 completed build-order steps 2–8 of `docs/distributed-design.md` and added
-the `/v2` store API, facade, request logs and release tuning. The repository is on Rust 1.99.1 /
+hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01, and
+v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01. Since v0.2, milestones M002–M010
+completed build-order steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API,
+facade, request logs, release tuning and workspace snapshots. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.6 M010 Workspace snapshots and backup (shipped 2027-01-01)
+## Current Milestone: v0.7 M011 Bearer-token access boundary
 
-**Goal:** rs3 keeps named workspace snapshots as git bundles in its replicated store, so a workspace
-can be backed up, listed, downloaded, deleted and restored by cloning the downloaded bundle, on one
-node and on a cluster.
+**Goal:** rs3 gets an optional shared bearer token that protects every HTTP route, authenticates
+Raft peer calls and fragment downloads, and is sent by the `rs3 acp` client, without changing
+behaviour when no token is configured.
 
 **Target features:**
-- named snapshot storage in replicated tables as replicated commands (SNAP-01);
-- `/v2/snapshots` upload, list, metadata, download and delete routes (SNAP-02);
-- restore by cloning a downloaded bundle and restart durability (SNAP-03);
-- cluster replication, leader failover and Raft snapshot-image catch-up (SNAP-04);
-- docs and regression coverage for unchanged behaviour (DOCS-01, REG-01).
+- optional `AUTH.TOKEN` configuration validated at startup and never logged (AUTH-01);
+- a 401 `unauthorized` bearer boundary on every HTTP and Raft route (AUTH-02);
+- authenticated Raft peer calls and fragment downloads for protected clusters (AUTH-03);
+- the `rs3 acp` client sends the configured token (AUTH-04);
+- docs and regression coverage for unchanged unset-token behaviour (DOCS-01, REG-01).
 
 ## Next Milestone Goals
 
@@ -56,7 +57,7 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 - **Operations and API follow-ups:**
   - extra CI jobs (OPS-03), blocked because `ci.yml` is pinned;
   - VS Code / LSP-style access (FUT-02);
-  - a bearer-token access boundary and the agent-OS memo follow-ups (RS-28).
+  - the agent-OS memo follow-ups (RS-28).
 - **Carry-over from v0.2:**
   - run the remaining human checks (06-UAT on a real server, the 02-UAT dotenv-file checks);
   - merge `modernize-toolchain` into `main`, which brings `LICENSE`;
@@ -98,12 +99,12 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **SNAP-01**: Named snapshots live in replicated redb tables as commands with exact bundle bytes, size and `blake3` checksum, idempotent same-content stores, `snapshot_exists`/`not_found` refusals and Raft `Image` carry-over
-- [x] **SNAP-02**: `/v2/snapshots` serves upload, sorted list, metadata, bundle download and delete with read barrier, name/bundle validation, the 512 KiB limit and the 404/409/422/503 errors
-- [x] **SNAP-03**: A real git bundle uploads and downloads byte-identically, `git clone` of the downloaded bundle restores it, and snapshots survive a restart on the same `STORAGE.PATH`
-- [x] **SNAP-04**: Snapshots replicate through Raft, survive a leader kill and reach a node restarted with an empty database from a Raft snapshot image
-- [x] **DOCS-01**: `Readme.md` documents the snapshot routes, rules, limits, errors and backup/restore example; `docs/distributed-design.md` records snapshots as replicated full copies
-- [x] **REG-01**: Existing routes, ops, limits, git goals, goals/replay, cluster, sessions and ACP keep working, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **AUTH-01**: `AUTH.TOKEN` is an optional shared token validated at startup (1–256 visible ASCII bytes), hidden from logs and `Debug`, and unset keeps behaviour unchanged
+- [ ] **AUTH-02**: With a token set, every HTTP route answers 401 JSON `unauthorized` plus `WWW-Authenticate: Bearer` without the right `Authorization: Bearer` header, before any handler or write
+- [ ] **AUTH-03**: Raft peer calls and fragment downloads send the token; a cluster sharing the token elects, replicates, snapshots, seals and fails over, while missing or wrong tokens answer 401
+- [ ] **AUTH-04**: `rs3 acp` reads `AUTH.TOKEN`, validates it and sends the bearer header to every node
+- [ ] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document the token configuration, header, 401 contract, cluster and ACP use, and the plaintext-HTTP warning
+- [ ] **REG-01**: Without a token every existing route, op, service and ACP behaviour stays unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -113,8 +114,8 @@ Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md
 - Startup snapshot (JSHD-04) — deferred; riskier deno_core/V8 integration
 - VS Code integration / LSP-style access — future milestone (FUT-02)
 - Changing legacy v0 response bodies and the `/v2` store contract — backwards compatibility requirement
-- Authentication, TLS or new server dependencies — not in this milestone
-- Filesystem or disk snapshots, restoring files directly onto the server disk, arbitrary non-bundle uploads and git push/write access — out of scope of the snapshot brief
+- TLS, per-user accounts, token rotation, external identity providers or new dependencies — out of scope of the access-boundary brief
+- Changing the running systemd unit on oc-bastion — running-server changes wait for the owner
 - Workspace split into multiple crates — single binary crate unless clearly justified (each extra test binary re-links V8)
 
 ## Context
@@ -197,4 +198,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-01 after completing milestone v0.6 M010 Workspace snapshots and backup*
+*Last updated: 2027-01-02 after starting milestone v0.7 M011 Bearer-token access boundary*
