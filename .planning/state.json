@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.7",
+  "milestone": "v0.8",
   "phases": [
     {
       "number": "1",
@@ -132,6 +132,21 @@
       "number": "26",
       "name": "ACP token client, documentation and regression",
       "status": "complete"
+    },
+    {
+      "number": "27",
+      "name": "TypeScript compilation through the embedded checker",
+      "status": "pending"
+    },
+    {
+      "number": "28",
+      "name": "PATCH /v2/typescript/{key} execution and error contract",
+      "status": "pending"
+    },
+    {
+      "number": "29",
+      "name": "Documentation and regression checks",
+      "status": "pending"
     }
   ],
   "next": {
@@ -139,5 +154,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-02T01:45:00.000Z"
+  "updated_at": "2027-01-02T04:40:00.000Z"
 }

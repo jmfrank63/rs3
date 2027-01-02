@@ -22,7 +22,7 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.7 M011 Bearer-token access boundary: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
+**v0.8 M012 TypeScript execution via tsc-rs: in progress.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
 v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, and v0.7 M011 (bearer-token
@@ -31,18 +31,18 @@ steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API, facad
 release tuning, workspace snapshots and an optional bearer-token access boundary. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.7 M011 Bearer-token access boundary (shipped 2027-01-02)
+## Current Milestone: v0.8 M012 TypeScript execution via tsc-rs
 
-**Goal:** rs3 gets an optional shared bearer token that protects every HTTP route, authenticates
-Raft peer calls and fragment downloads, and is sent by the `rs3 acp` client, without changing
-behaviour when no token is configured.
+**Goal:** rs3 executes TypeScript stored in its key/value store through `PATCH /v2/typescript/{key}`:
+the embedded tsc-rs checker type-checks and transpiles the stored value, and the emitted JavaScript
+runs on the existing JS pool with the same store ops, `rs3` facade, limits and cluster semantics as
+JavaScript PATCH, with type and syntax diagnostics answering 422 JSON `typescript_error`.
 
 **Target features:**
-- optional `AUTH.TOKEN` configuration validated at startup and never logged (AUTH-01);
-- a 401 `unauthorized` bearer boundary on every HTTP and Raft route (AUTH-02);
-- authenticated Raft peer calls and fragment downloads for protected clusters (AUTH-03);
-- the `rs3 acp` client sends the configured token (AUTH-04);
-- docs and regression coverage for unchanged unset-token behaviour (DOCS-01, REG-01).
+- compile one stored script under strict ES2022 with script globals for `console` and the typed `rs3` facade (TS-01);
+- `PATCH /v2/typescript/{key}` with `typescript_error` diagnostics, 404 missing keys and bearer-token auth (TS-02);
+- runtime parity: ops, facade, Promises, limits, cancellation, cluster read barrier and Raft writes (TS-03);
+- docs and regression coverage for unchanged behaviour (DOCS-01, REG-01).
 
 ## Next Milestone Goals
 
@@ -51,7 +51,6 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 - **Agentic-coding features:**
   - a git-backed store (FUT-01);
   - VS Code / LSP-style access (FUT-02);
-  - TypeScript via tsc-rs (FUT-03);
   - serving git repositories over HTTP (FUT-04).
 - **JS runtime hardening:**
   - a startup snapshot (JSHD-04), deferred from M008.
@@ -100,12 +99,11 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [x] **AUTH-01**: `AUTH.TOKEN` is an optional shared token validated at startup (1–256 visible ASCII bytes), hidden from logs and `Debug`, and unset keeps behaviour unchanged
-- [x] **AUTH-02**: With a token set, every HTTP route answers 401 JSON `unauthorized` plus `WWW-Authenticate: Bearer` without the right `Authorization: Bearer` header, before any handler or write
-- [x] **AUTH-03**: Raft peer calls and fragment downloads send the token; a cluster sharing the token elects, replicates, snapshots, seals and fails over, while missing or wrong tokens answer 401
-- [x] **AUTH-04**: `rs3 acp` reads `AUTH.TOKEN`, validates it and sends the bearer header to every node
-- [x] **DOCS-01**: `Readme.md` and `docs/distributed-design.md` document the token configuration, header, 401 contract, cluster and ACP use, and the plaintext-HTTP warning
-- [x] **REG-01**: Without a token every existing route, op, service and ACP behaviour stays unchanged, `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [ ] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
+- [ ] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
+- [ ] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
+- [ ] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
+- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -115,6 +113,8 @@ Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md
 - Startup snapshot (JSHD-04) — deferred; riskier deno_core/V8 integration
 - VS Code integration / LSP-style access — future milestone (FUT-02)
 - Changing legacy v0 response bodies and the `/v2` store contract — backwards compatibility requirement
+- Imports, exports or ES modules, Node APIs, `fetch`, filesystem or network access in PATCH scripts — out of scope of the TypeScript route
+- Changing legacy `/key/{key}` or `/v2/key/{key}` JavaScript PATCH semantics, TypeScript in script goals, or exposing checker configuration — out of scope of the M012 brief
 - TLS, per-user accounts, token rotation, external identity providers or new dependencies — out of scope of the access-boundary brief
 - Changing the running systemd unit on oc-bastion — running-server changes wait for the owner
 - Workspace split into multiple crates — single binary crate unless clearly justified (each extra test binary re-links V8)
@@ -199,4 +199,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after completing milestone v0.7 M011 Bearer-token access boundary*
+*Last updated: 2027-01-02 after starting milestone v0.8 M012 TypeScript execution via tsc-rs*

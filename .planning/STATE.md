@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.7
-milestone_name: M011 Bearer-token access boundary
-status: Milestone v0.7 complete
-last_updated: "2027-01-02T01:45:00.000Z"
+milestone: v0.8
+milestone_name: M012 TypeScript execution via tsc-rs
+status: planning
+last_updated: "2027-01-02T04:40:00.000Z"
 last_activity: 2027-01-02
 progress:
   total_phases: 3
-  completed_phases: 3
+  completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 100
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2027-01-02)
 
 **Core value:** rs3 builds, tests and lints cleanly on current stable Rust (edition 2024) with only released dependencies, while every existing HTTP route and the JS-executes-against-the-store behaviour keep working with the same semantics.
-**Current focus:** Milestone v0.7 M011 complete; next: `/gsd-new-milestone` for the following milestone.
+**Current focus:** Phase 27 — TypeScript compilation through the embedded checker.
 
 ## Current Position
 
-Phase: Milestone v0.7 complete
+Phase: 27 of 29 (TypeScript compilation through the embedded checker)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2027-01-02 — Milestone v0.7 completed (phases 24–26, 6 requirements)
+Status: Ready to plan
+Last activity: 2027-01-02 — Milestone v0.8 started; roadmap created (3 phases, 5 requirements)
 
 ## Performance Metrics
 
@@ -95,6 +95,9 @@ Decisions carried into the next milestone:
 - M011 adds an optional shared bearer token (`AUTH.TOKEN`) protecting every HTTP and Raft route,
   peer RPCs and fragment downloads, and the `rs3 acp` client, with 401 `unauthorized` answers and
   unchanged behaviour when unset.
+- M012 adds `PATCH /v2/typescript/{key}`: the stored value is compiled by the embedded tsc-rs
+  checker with script globals (`console` and the `rs3` facade) and the emitted JavaScript runs on
+  the existing JS pool; diagnostics answer 422 `typescript_error`.
 
 ### Pending Todos
 
@@ -146,10 +149,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2027-01-02T01:45:00.000Z
-Stopped at: Milestone v0.7 M011 complete; next: /gsd-new-milestone
+Last session: 2027-01-02T04:40:00.000Z
+Stopped at: Milestone v0.8 M012 started; Phase 27 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Run `/gsd-autonomous` for milestone v0.8 M012 (phases 27–29)
