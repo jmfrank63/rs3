@@ -136,17 +136,17 @@
     {
       "number": "27",
       "name": "TypeScript compilation through the embedded checker",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "28",
       "name": "PATCH /v2/typescript/{key} execution and error contract",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "29",
       "name": "Documentation and regression checks",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
@@ -154,5 +154,5 @@
     "label": "Discuss the first phase",
     "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-02T04:40:00.000Z"
+  "updated_at": "2027-01-02T05:45:00.000Z"
 }

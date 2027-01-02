@@ -22,16 +22,18 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v0.8 M012 TypeScript execution via tsc-rs: in progress.** The v0.2 toolchain modernization shipped
+**v0.8 M012 TypeScript execution via tsc-rs: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
-v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, and v0.7 M011 (bearer-token
-access boundary) shipped on 2027-01-02. Since v0.2, milestones M002–M011 completed build-order
+v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, v0.7 M011 (bearer-token
+access boundary) shipped on 2027-01-02, and v0.8 M012 (TypeScript execution via tsc-rs) shipped on
+2027-01-02. Since v0.2, milestones M002–M012 completed build-order
 steps 2–8 of `docs/distributed-design.md` and added the `/v2` store API, facade, request logs,
-release tuning, workspace snapshots and an optional bearer-token access boundary. The repository is on Rust 1.99.1 /
+release tuning, workspace snapshots, an optional bearer-token access boundary and TypeScript PATCH
+through the embedded checker. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v0.8 M012 TypeScript execution via tsc-rs
+## Current Milestone: v0.8 M012 TypeScript execution via tsc-rs (shipped 2027-01-02)
 
 **Goal:** rs3 executes TypeScript stored in its key/value store through `PATCH /v2/typescript/{key}`:
 the embedded tsc-rs checker type-checks and transpiles the stored value, and the emitted JavaScript
@@ -99,11 +101,11 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
-- [ ] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
-- [ ] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
-- [ ] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
-- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
+- [x] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
+- [x] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
+- [x] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
+- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -199,4 +201,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after starting milestone v0.8 M012 TypeScript execution via tsc-rs*
+*Last updated: 2027-01-02 after completing milestone v0.8 M012 TypeScript execution via tsc-rs*

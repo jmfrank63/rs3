@@ -10,17 +10,17 @@ Requirements for milestone v0.8 (M012: TypeScript execution via tsc-rs), from th
 
 ### TypeScript compilation
 
-- [ ] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
+- [x] **TS-01**: The embedded tsc-rs checker compiles one stored TypeScript PATCH script under strict ES2022 with script globals for `console` and the typed `rs3` facade; clean sources emit JavaScript, any diagnostic refuses execution with sorted diagnostics, host faults stay internal, and the held checker, recycling, stats and coding-loop globals stay unchanged
 
 ### HTTP route and runtime
 
-- [ ] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
-- [ ] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
+- [x] **TS-02**: `PATCH /v2/typescript/{key}` reads the stored value behind the read barrier, compiles it, answers 404 `not_found` for a missing key, 422 JSON `typescript_error` with `<file>:<line>:<column> TS<code>: <text>` diagnostics before any JS job or write, and 200 `{"key","result"}` by running the emitted JavaScript through the existing PATCH path; the route inherits bearer-token auth and request logging
+- [x] **TS-03**: The compiled script has runtime parity with JavaScript PATCH: the five store ops, `rs3` facade and `console`, no new sandbox capabilities, Promise/async resolution, cancellation, `js_error`, `js_depth_limit`, `js_heap_limit`, `js_timeout` and `js_busy` behaviour and precedence, PATCH key-chain depth counting, cluster read barrier and Raft-replicated writes that survive a leader kill
 
 ### Documentation and regression
 
-- [ ] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
-- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **DOCS-01**: `Readme.md` documents the route, strict ES2022 script rules, typed globals (`console` and the `rs3` facade), response shape and 404/422/401 errors including `typescript_error`; `docs/js-ops.md` explains TypeScript compilation to JavaScript with erased types and the same ops, facade, limits and sandbox
+- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript PATCH, JS ops/limits, snapshots, git goals, goals/replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ## v2 Requirements
 
@@ -58,11 +58,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TS-01 | Phase 27 | Pending |
-| TS-02 | Phase 28 | Pending |
-| TS-03 | Phase 28 | Pending |
-| DOCS-01 | Phase 29 | Pending |
-| REG-01 | Phase 29 | Pending |
+| TS-01 | Phase 27 | Complete |
+| TS-02 | Phase 28 | Complete |
+| TS-03 | Phase 28 | Complete |
+| DOCS-01 | Phase 29 | Complete |
+| REG-01 | Phase 29 | Complete |
 
 **Coverage:**
 - v1 requirements: 5 total
@@ -71,4 +71,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2027-01-02*
-*Last updated: 2027-01-02 after initial definition*
+*Last updated: 2027-01-02 after completing milestone v0.8 M012*

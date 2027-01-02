@@ -338,8 +338,8 @@ mod tests {
                 .to_request(),
         )
         .await;
-        let error = assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "typescript_error")
-            .await;
+        let error =
+            assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "typescript_error").await;
         assert!(
             error["message"]
                 .as_str()

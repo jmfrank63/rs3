@@ -116,7 +116,7 @@ console.log("typed", p.x * p.y);
         let (status, body) = patch_ts(&server, "guest-helper");
         assert_eq!(status, 422, "{body}");
         let message = parse(&body)["message"].as_str().unwrap().to_owned();
-        assert!(message.contains("TS2304"), "{message}");
+        assert!(message.contains("Cannot find name 'test'"), "{message}");
     }
 
     #[test]
