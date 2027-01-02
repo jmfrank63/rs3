@@ -22,7 +22,7 @@ core value may move from "modernize without breaking" towards the agentic-coding
 
 ## Current State
 
-**v1.0 M014 Git-backed store history: in progress.** The v0.2 toolchain modernization shipped
+**v1.0 M014 Git-backed store history: shipped 2027-01-02.** The v0.2 toolchain modernization shipped
 on 2026-10-21, v0.3 M007 (git-backed coding goals) shipped on 2027-01-01, v0.4 M008 (JS runtime
 hardening) shipped on 2027-01-01, v0.5 M009 (API v2 and operations) shipped on 2027-01-01,
 v0.6 M010 (workspace snapshots and backup) shipped on 2027-01-01, v0.7 M011 (bearer-token
@@ -35,11 +35,11 @@ through the embedded checker; M013 adds TypeScript script goals; M014 adds a rep
 git history of the key/value store. The repository is on Rust 1.99.1 /
 edition 2024 with released crates only, and the full gate is green locally and on x86_64 CI.
 
-## Current Milestone: v1.0 M014 Git-backed store history
+## Current Milestone: v1.0 M014 Git-backed store history (shipped 2027-01-02)
 
 **Goal:** rs3 keeps a git-backed history of its key/value store: every committed key/value write
-also appends one deterministic commit to a replicated read-only git repository `store` with
-`store.json` holding the sorted current entries, served for `git clone` through the existing
+also appends one deterministic commit to a replicated read-only git repository `store` with one
+percent-encoded file per key holding its raw value, served for `git clone` through the existing
 `/git/store` dumb HTTP routes and replicated with the store through Raft, restart, snapshot
 catch-up, failover and sealing.
 
@@ -103,11 +103,11 @@ These are defined with `/gsd-new-milestone`. The candidates are already tracked 
 
 Requirements for the current milestone are defined in `.planning/REQUIREMENTS.md`:
 
-- [ ] **STR-01**: Every successful durable key/value write (`Put` with entries or `Remove`) updates the store and appends one deterministic commit to repository `store` in the same redb transaction, with `store.json` holding the sorted JSON array of all entries, fixed author/message and parent chaining; failed/refused writes and empty inserts add no commit
-- [ ] **STR-02**: The store history replicates through Raft and stays consistent with the store across restart, leader-kill failover, snapshot catch-up and sealing; every node commits the same head id and object bytes for the same write sequence
-- [ ] **STR-03**: The existing read-only `/git/{repo}` routes serve `/git/store` so a real `git clone` checks out `store.json` and the full commit history, with the read barrier, 405 on writes, 404 on unknown/unsafe paths, bearer-token auth and 503 without `STORAGE.PATH`
-- [ ] **DOCS-01**: `Readme.md` documents the `store` repository, `store.json`, deterministic commits, clone example and limits; `docs/distributed-design.md` records the git-backed store history decision
-- [ ] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, goal git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
+- [x] **STR-01**: Every successful durable key/value write (`Put` with entries or `Remove`) updates the store and appends one deterministic commit to repository `store` in the same redb transaction, with one percent-encoded file per key holding its raw value, sorted by file name, fixed author/message, parent chaining and reused value blobs; failed/refused writes and empty inserts add no commit
+- [x] **STR-02**: The store history replicates through Raft and stays consistent with the store across restart, leader-kill failover, snapshot catch-up and sealing; every node commits the same head id and object bytes for the same write sequence
+- [x] **STR-03**: The existing read-only `/git/{repo}` routes serve `/git/store` so a real `git clone` checks out one file per key and the full commit history, with the read barrier, 405 on writes, 404 on unknown/unsafe paths, bearer-token auth and 503 without `STORAGE.PATH`
+- [x] **DOCS-01**: `Readme.md` documents the `store` repository, percent-encoded per-key files, deterministic commits, clone example and limits; `docs/distributed-design.md` records the git-backed store history decision
+- [x] **REG-01**: Existing v0 and `/v2` routes, JavaScript and TypeScript PATCH, JS ops/limits, snapshots, goal git repositories, generation, script and coding goals, replay, sessions, cluster sealing, ACP and auth keep their exact behaviour; `scripts/quality.sh quick` passes and changed-Rust mutants are killed
 
 ### Out of Scope
 
@@ -205,4 +205,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2027-01-02 after starting milestone v1.0 M014 Git-backed store history*
+*Last updated: 2027-01-02 after completing milestone v1.0 M014 Git-backed store history*

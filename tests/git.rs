@@ -4,7 +4,7 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -265,5 +265,222 @@ mod tests {
         assert_eq!(goal["repository"], Value::Null, "{goal}");
         let (status, _) = server.request_status("GET", &format!("/git/goal-{id}/info/refs"), "");
         assert_eq!(status, 404);
+    }
+
+    fn git_ok(cwd: &Path, args: &[&str]) -> String {
+        let out = git(cwd, args);
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("git stdout is UTF-8")
+    }
+
+    fn store_head(server: &Server) -> String {
+        let (status, body) = server.request_status("GET", "/git/store/info/refs", "");
+        assert_eq!(status, 200, "/git/store/info/refs: {body}");
+        body.strip_suffix("\trefs/heads/main\n")
+            .unwrap_or_else(|| panic!("bad refs body: {body:?}"))
+            .to_owned()
+    }
+
+    fn clone_store(dir: &TempDir, port: u16, name: &str, commit: &str) -> PathBuf {
+        let out = dir.0.join(name);
+        let url = format!("http://127.0.0.1:{port}/git/store");
+        let run = git(&dir.0, &["clone", &url, out.to_str().unwrap()]);
+        assert!(
+            run.status.success(),
+            "clone through port {port} failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(git_ok(&out, &["rev-parse", "HEAD"]).trim(), commit);
+        out
+    }
+
+    fn tree_names(clone: &Path) -> Vec<String> {
+        git_ok(clone, &["ls-tree", "--name-only", "HEAD"])
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn store_history_commits_every_write_and_clones_read_only() {
+        let dir = TempDir::new("store-git");
+        let server = Server::start(&dir.0, Some(&dir.0.join("rs3.redb")), &[]);
+
+        let (status, body) = server.request_status("POST", "/insert", r#"{"b":"2","a":"1"}"#);
+        assert_eq!(status, 200, "{body}");
+        let first = store_head(&server);
+        assert_eq!(first.len(), 40);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        let clone = clone_store(&dir, server.port, "clone-1", &first);
+        assert_eq!(tree_names(&clone), ["a", "b"]);
+        assert_eq!(git_ok(&clone, &["show", "HEAD:a"]), "1");
+        assert_eq!(git_ok(&clone, &["show", "HEAD:b"]), "2");
+        assert_eq!(git_ok(&clone, &["rev-list", "--count", "HEAD"]).trim(), "1");
+        assert_eq!(
+            git_ok(
+                &clone,
+                &[
+                    "log",
+                    "-1",
+                    "--format=%an <%ae> %ad|%cn <%ce> %cd",
+                    "--date=raw"
+                ]
+            )
+            .trim(),
+            "rs3 <rs3@localhost> 0 +0000|rs3 <rs3@localhost> 0 +0000"
+        );
+        assert_eq!(
+            git_ok(&clone, &["log", "-1", "--format=%s"]).trim(),
+            "store update"
+        );
+        assert!(git(&clone, &["status", "--porcelain"]).stdout.is_empty());
+
+        let (status, body) = server.request_status("POST", "/insert", r#"{"a":"10"}"#);
+        assert_eq!(status, 200, "{body}");
+        let second = store_head(&server);
+        assert_ne!(second, first);
+        let clone2 = clone_store(&dir, server.port, "clone-2", &second);
+        assert_eq!(tree_names(&clone2), ["a", "b"]);
+        assert_eq!(git_ok(&clone2, &["show", "HEAD:a"]), "10");
+        assert_eq!(git_ok(&clone2, &["show", "HEAD~1:a"]), "1");
+        assert_eq!(git_ok(&clone2, &["show", "HEAD:b"]), "2");
+        assert_eq!(git_ok(&clone2, &["rev-parse", "HEAD^"]).trim(), first);
+        assert_eq!(
+            git_ok(&clone2, &["rev-list", "--count", "HEAD"]).trim(),
+            "2"
+        );
+
+        let (status, body) = server.request_status("DELETE", "/key/b", "");
+        assert_eq!((status, body.as_str()), (200, r#""2""#));
+        let third = store_head(&server);
+        assert_ne!(third, second);
+        let clone3 = clone_store(&dir, server.port, "clone-3", &third);
+        assert_eq!(tree_names(&clone3), ["a"]);
+        assert_eq!(git_ok(&clone3, &["show", "HEAD:a"]), "10");
+        assert_eq!(
+            git_ok(&clone3, &["rev-list", "--count", "HEAD"]).trim(),
+            "3"
+        );
+        assert_eq!(
+            git_ok(&clone3, &["log", "--format=%H"]),
+            format!("{third}\n{second}\n{first}\n")
+        );
+        assert_eq!(
+            git_ok(&clone3, &["rev-list", "--max-parents=0", "HEAD"]).trim(),
+            first
+        );
+
+        // Empty inserts, rejected inserts and deleting a missing key add no commit.
+        let (status, body) = server.request_status("POST", "/insert", "{}");
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(store_head(&server), third);
+        let (status, _) = server.request_status("POST", "/insert", r#"{"a":1}"#);
+        assert_eq!(status, 422);
+        assert_eq!(store_head(&server), third);
+        let (status, _) = server.request_status("DELETE", "/key/missing", "");
+        assert_eq!(status, 404);
+        assert_eq!(store_head(&server), third);
+
+        for method in ["POST", "PUT", "DELETE"] {
+            let (status, head, _) = server.request_raw(method, "/git/store/HEAD", "x", None);
+            assert_eq!(status, 405, "{method}");
+            assert!(
+                head.to_ascii_lowercase().contains("allow: get, head"),
+                "{head}"
+            );
+        }
+        for path in [
+            "/git/nope/info/refs",
+            "/git/store/other",
+            "/git/store/objects/00/0000000000000000000000000000000000000000",
+        ] {
+            let (status, body) = server.request_status("GET", path, "");
+            assert_eq!(status, 404, "{path}: {body}");
+        }
+    }
+
+    #[test]
+    fn store_history_is_deterministic_and_round_trips_keys_and_values() {
+        let dir_a = TempDir::new("store-det-a");
+        let dir_b = TempDir::new("store-det-b");
+        let a = Server::start(&dir_a.0, Some(&dir_a.0.join("a.redb")), &[]);
+        let b = Server::start(&dir_b.0, Some(&dir_b.0.join("b.redb")), &[]);
+        let payload = json!({
+            "k\"ey": "v\n/x\\é",
+            "plain": "1",
+            "a-b": "hyphen",
+            "../evil": "safe",
+            "": "empty"
+        })
+        .to_string();
+        for server in [&a, &b] {
+            let (status, body) = server.request_status("POST", "/insert", &payload);
+            assert_eq!(status, 200, "{body}");
+            let (status, body) = server.request_status("POST", "/insert", r#"{"plain":"2"}"#);
+            assert_eq!(status, 200, "{body}");
+            let (status, body) = server.request_status("DELETE", "/key/plain", "");
+            assert_eq!(status, 200, "{body}");
+        }
+        let head_a = store_head(&a);
+        assert_eq!(head_a, store_head(&b));
+        let clone = clone_store(&dir_a, a.port, "det-clone", &head_a);
+        let names = tree_names(&clone);
+        assert_eq!(names, ["%", "%2E%2E%2Fevil", "a-b", "k%22ey"]);
+        assert_eq!(git_ok(&clone, &["show", "HEAD:%"]), "empty");
+        assert_eq!(git_ok(&clone, &["show", "HEAD:%2E%2E%2Fevil"]), "safe");
+        assert_eq!(git_ok(&clone, &["show", "HEAD:a-b"]), "hyphen");
+        assert_eq!(git_ok(&clone, &["show", "HEAD:k%22ey"]), "v\n/x\\é");
+        let clone_b = clone_store(&dir_b, b.port, "det-clone-b", &head_a);
+        assert_eq!(tree_names(&clone_b), names);
+    }
+
+    #[test]
+    fn store_git_route_requires_auth_and_a_database() {
+        let dir = TempDir::new("store-git-auth");
+        let server = Server::start(
+            &dir.0,
+            Some(&dir.0.join("rs3.redb")),
+            &[("AUTH.TOKEN", "s3cr3t")],
+        );
+        let (status, body) = server.request_status("POST", "/insert", r#"{"a":"1"}"#);
+        assert_eq!(status, 200, "{body}");
+        let head = store_head(&server);
+
+        let response = server.request_raw("GET", "/git/store/info/refs", "", None);
+        assert_eq!(response.0, 401, "{}", response.2);
+        assert!(
+            response
+                .1
+                .to_ascii_lowercase()
+                .contains("www-authenticate: bearer"),
+            "{}",
+            response.1
+        );
+        let parsed: Value = serde_json::from_str(&response.2).unwrap();
+        assert_eq!(parsed["error"], "unauthorized");
+        assert!(!response.2.contains("s3cr3t"));
+        let wrong = server.request_raw("GET", "/git/store/info/refs", "", Some("Bearer wrong"));
+        assert_eq!(wrong.0, 401);
+        let (status, body) = server.request_status_with_authorization(
+            "GET",
+            "/git/store/info/refs",
+            "",
+            Some("Bearer s3cr3t"),
+        );
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(&head));
+        let (status, _, _) =
+            server.request_raw("POST", "/git/store/HEAD", "x", Some("Bearer s3cr3t"));
+        assert_eq!(status, 405);
+
+        let memory = TempDir::new("store-git-memory");
+        let server = Server::start(&memory.0, None, &[]);
+        let (status, body) = server.request_status("GET", "/git/store/info/refs", "");
+        assert_eq!(status, 503, "{body}");
+        assert!(body.contains("goals_unavailable"), "{body}");
     }
 }

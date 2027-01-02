@@ -421,6 +421,45 @@ curl -s -o work.bundle http://127.0.0.1:5000/v2/snapshots/work/bundle
 git clone work.bundle restored
 ```
 
+## Git-backed store history
+
+With `STORAGE.PATH` set, rs3 keeps a git history of the key/value store in the replicated
+repository `store`. Every successful durable key/value write — an insert batch with at least one
+pair or a delete, whether direct, from a script, from the journal or through Raft — updates the
+store and appends one commit to `store` in the same transaction. An empty insert, a rejected
+write and a delete of a missing key add no commit; an in-memory store (no `STORAGE.PATH`) has no
+repository.
+
+Each commit's tree holds one file per key, named by the percent-encoded key bytes: ASCII letters,
+digits, `-` and `_` stay literal, every other byte becomes `%XX` (uppercase hex), and the empty
+key is named `%`. The file content is the raw value bytes, so `git show HEAD:job` prints the value
+of key `job` and `git show 'HEAD:../evil'` becomes `git show HEAD:%2E%2E%2Fevil`. Tree entries are
+sorted by file name. The author and committer are fixed at `rs3 <rs3@localhost> 0 +0000` and the
+commit message is `store update`. The first commit is a root commit and each later commit names
+the previous `store` head as its parent on `refs/heads/main`; only new objects are added and
+unchanged value blobs are reused, so large values do not make each commit grow with the whole
+store and the whole history stays cloneable. The commit id and object bytes depend only on the
+parent and the resulting store content, so every node of a cluster produces the same history.
+
+The existing read-only dumb HTTP git routes serve the repository at `/git/store`
+(`/git/store/info/refs`, `/git/store/HEAD` and `/git/store/objects/{xx}/{yyyy...}`), behind the
+read barrier on a cluster. A standard clone works:
+
+```sh
+git clone http://127.0.0.1:5000/git/store store-history
+cd store-history
+git log --oneline
+git ls-tree --name-only HEAD
+git show HEAD:job
+```
+
+`POST`, `PUT` and `DELETE` under `/git/store` answer `405`, unknown repositories and unsafe
+paths answer `404`, and with `AUTH.TOKEN` set the route requires `Authorization: Bearer <token>`
+like every other route. The history replicates through Raft and survives restart, Raft snapshot
+catch-up, a leader kill and sealing together with the store. There is no pruning or garbage
+collection of old commits, only `refs/heads/main` moves (no branches, tags or push), and redb
+remains the live store. Goal repositories `/git/goal-{id}` are unchanged.
+
 ## Goals
 
 A goal is a job that rs3 runs in the background and that survives a crash. It needs

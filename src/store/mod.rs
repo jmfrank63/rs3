@@ -139,33 +139,44 @@ impl Store {
         }
     }
 
-    /// Carry out `cmd` in `txn`, touching the kv table only. Nothing reaches the
-    /// map until `publish` runs with the returned effects, after the commit.
+    /// Carry out `cmd` in `txn`, updating the kv table and appending the deterministic `store`
+    /// git-history commit. Nothing reaches the map until `publish` runs with the returned
+    /// effects, after the commit.
     pub(crate) fn apply_in(
         &self,
         txn: &redb::WriteTransaction,
         cmd: &Command,
     ) -> Result<Effects, StoreError> {
-        let mut table = txn.open_table(KV).map_err(storage)?;
-        match cmd {
+        let effects = match cmd {
             Command::Put { entries } => {
-                for (key, value) in entries {
-                    table
-                        .insert(key.as_str(), value.as_str())
-                        .map_err(storage)?;
+                {
+                    let mut table = txn.open_table(KV).map_err(storage)?;
+                    for (key, value) in entries {
+                        table
+                            .insert(key.as_str(), value.as_str())
+                            .map_err(storage)?;
+                    }
                 }
-                Ok(Effects::Put(entries.clone()))
+                if !entries.is_empty() {
+                    append_store_commit(txn, || crate::git::record_store_put(txn, entries))?;
+                }
+                Effects::Put(entries.clone())
             }
             Command::Remove { key } => {
-                let old = table
-                    .remove(key.as_str())
-                    .map_err(storage)?
-                    .map(|old| old.value().to_owned());
-                old.map(|old| Effects::Removed(key.clone(), old))
-                    .ok_or_else(|| StoreError::NotFound(key.clone()))
+                let old = {
+                    let mut table = txn.open_table(KV).map_err(storage)?;
+                    table
+                        .remove(key.as_str())
+                        .map_err(storage)?
+                        .map(|old| old.value().to_owned())
+                }
+                .ok_or_else(|| StoreError::NotFound(key.clone()))?;
+                append_store_commit(txn, || crate::git::record_store_remove(txn, key))?;
+                Effects::Removed(key.clone(), old)
             }
-            _ => Err(not_kv()),
-        }
+            _ => return Err(not_kv()),
+        };
+        Ok(effects)
     }
 
     /// Tell `sink` of every goal command committed from now on. It runs on the apply thread, so
@@ -394,6 +405,32 @@ impl Store {
     /// Whether the store holds no entries.
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
+    }
+}
+
+fn git_error(e: crate::journal::JournalError) -> StoreError {
+    StoreError::Storage(e.to_string())
+}
+
+/// Append the deterministic `store` git commit for this key/value change: the delta onto the
+/// existing history, or the full current table as the root commit when history has none yet.
+fn append_store_commit(
+    txn: &redb::WriteTransaction,
+    delta: impl FnOnce() -> Result<(), crate::journal::JournalError>,
+) -> Result<(), StoreError> {
+    if crate::git::has_store_history(txn).map_err(git_error)? {
+        delta().map_err(git_error)
+    } else {
+        let entries = {
+            let table = txn.open_table(KV).map_err(storage)?;
+            let mut entries = vec![];
+            for entry in table.iter().map_err(storage)? {
+                let (key, value) = entry.map_err(storage)?;
+                entries.push((key.value().to_owned(), value.value().to_owned()));
+            }
+            entries
+        };
+        crate::git::record_store_root(txn, &entries).map_err(git_error)
     }
 }
 

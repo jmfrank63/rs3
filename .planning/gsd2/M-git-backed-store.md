@@ -17,8 +17,10 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
 
 - each durable key/value write updates the store and the `store` repository in the same redb
   transaction, so a failed or refused write leaves no commit behind;
-- a commit's tree has one file `store.json` holding the sorted JSON array of all key/value pairs
-  after the write; the author and committer are fixed and the commit message is fixed;
+- a commit's tree holds one file per key, named by the percent-encoded key bytes (letters, digits,
+  `-` and `_` stay literal, other bytes become `%XX` uppercase hex, the empty key is `%`), with
+  the raw value bytes as content; unchanged value blobs are reused; the author and committer are
+  fixed and the commit message is fixed;
 - the commit id and object bytes depend only on the parent commit and the resulting store
   content, so every node of a cluster produces the same history;
 - `git clone http://<host>:<port>/git/store` works through the existing read-only dumb HTTP git
@@ -56,10 +58,13 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
   the store history lives only when the store is durable (`STORAGE.PATH`). An existing database
   written before this milestone has no `store` ref yet; the first new committed key/value write
   appends the first root commit holding the full current state.
-- **Determinism and ordering.** The `kv` table iterates sorted by key. `Store::apply_in` is
-  called in commit order under the store write lock or the Raft apply loop, so reading the
-  current `store` head in the same transaction as the kv write gives one deterministic parent
-  per write. `Command::Put` with no entries is an existing no-op and must not add a commit.
+- **Determinism and ordering.** The `kv` table iterates sorted by key, and tree entries are sorted
+  by file name. `Store::apply_in` is called in commit order under the store write lock or the
+  Raft apply loop, so reading the current `store` head in the same transaction as the kv write
+  gives one deterministic parent per write. `Command::Put` with no entries is an existing no-op
+  and must not add a commit. Checking the existing `git_objects` rows before compressing a value
+  avoids rewriting unchanged value blobs on every commit, so large values do not make each write
+  grow quadratically.
 
 ## Required behaviour
 
@@ -70,19 +75,21 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
   repository `store` in the same redb transaction. A failed, rejected or refused write (invalid
   body, missing key on delete, failed hook, fenced script op) changes neither the `kv` table nor
   the repository; an empty insert batch also adds no commit.
-- The commit tree holds one file `store.json` whose compact JSON content is the array of
-  `[key, value]` string pairs of the whole store after the write, sorted by key (for example
-  `[["a","1"],["b","2"]]`); keys and values with quotes, backslashes, newlines, slashes or
-  non-ASCII text round-trip through JSON and through `git show`.
+- The commit tree holds one file per key, named by the percent-encoded key bytes (letters,
+  digits, `-` and `_` stay literal, every other byte becomes `%XX` uppercase hex, and the empty
+  key is `%`), with the raw value bytes as content; tree entries are sorted by file name. Keys
+  and values with quotes, backslashes, newlines, slashes, non-ASCII text or an empty key are
+  safe flat file names and round-trip exactly through `git show`.
 - The commit uses the fixed author and committer `rs3 <rs3@localhost> 0 +0000` and a fixed
   message; the first commit is a root commit and each later commit names the previous `store`
   head as its parent on `refs/heads/main`. Only the new commit's objects are added; earlier
   objects stay so the whole history remains cloneable.
 - The commit id and object bytes depend only on the parent commit and the resulting store
   content, so two fresh durable stores applying the same sequence of writes produce the same
-  head ids and object bytes. The in-memory store keeps its current behaviour and has no
-  repository; a newly durable store with existing entries appends its current state as the root
-  commit on its first write.
+  head ids and object bytes; unchanged value blobs are not recompressed or rewritten on later
+  commits. The in-memory store keeps its current behaviour and has no repository; a newly
+  durable store with existing entries appends its current state as the root commit on its first
+  write.
 
 ### STR-02: replication, durability, failover and sealing
 
@@ -94,7 +101,7 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
   installed by a lagging or catching-up node (kv contents and git tables move together in the
   state-machine image), and stays cloneable after a leader kill and after sealing of the goal
   streams. A write that answers `503` because it did not commit adds no commit.
-- The store `store.json` content and the `GET /list` / `GET /key` view agree after every write,
+- The tree of the `store` head and the `GET /list` / `GET /key` view agree after every write,
   including clustered failover, restart and snapshot catch-up.
 
 ### STR-03: read-only serving through `/git/store`
@@ -102,9 +109,9 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
 - The existing `/git/{repo}/{tail:.*}` routes serve the repository `store`:
   `GET /git/store/info/refs` answers `<head>\trefs/heads/main\n`, `GET /git/store/HEAD` answers
   `ref: refs/heads/main\n`, and loose object paths return the stored zlib-compressed bytes.
-- A real `git clone http://<host>:<port>/git/store` succeeds and checks out `store.json` equal to
-  the JSON array of the current store entries; `git log` lists one commit per committed write in
-  order with the fixed author, message and parent chain, and a clone works through any node of a
+- A real `git clone http://<host>:<port>/git/store` succeeds and checks out one file per current
+  store key with the exact value bytes; `git log` lists one commit per committed write in order
+  with the fixed author, message and parent chain, and a clone works through any node of a
   cluster.
 - `POST`, `PUT` and `DELETE` under `/git/store/...` answer `405` with `Allow: GET, HEAD` and
   change nothing; unknown repositories, objects and unsafe paths answer `404`; with
@@ -117,9 +124,10 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
 ### DOCS-01: documentation
 
 - `Readme.md` documents the git-backed store history: the repository name `store`, `/git/store`,
-  the `store.json` sorted JSON array format, deterministic commits with fixed identity and
-  message, the root/parent chain, one commit per successful write, the no-op behaviour of empty
-  inserts and failed writes, a `git clone` example and the read-only/auth/`STORAGE.PATH` rules.
+  the percent-encoded per-key file naming and raw value content, deterministic commits with fixed
+  identity and message, the root/parent chain, one commit per successful write, the no-op
+  behaviour of empty inserts and failed writes, a `git clone` example and the
+  read-only/auth/`STORAGE.PATH` rules.
 - `docs/distributed-design.md` records the git-backed store history decision and bounds
   (replicated loose objects in the state-machine image, no pruning, redb stays the live store).
 - Existing goals, snapshots, goal repositories and API documentation stay accurate.
@@ -136,16 +144,16 @@ state history is cloneable over the existing `/git/store` dumb HTTP routes.
 All are behavioural and go through the public HTTP API or real git commands with bounded waits:
 
 1. On a durable single node, inserts, overwrites and deletes through the public HTTP routes make
-   `info/refs` advance; a real `git clone http://.../git/store` checks out `store.json` matching
-   the current sorted entries, and `git log` shows one commit per write in order with the fixed
+   `info/refs` advance; a real `git clone http://.../git/store` checks out files matching the
+   current keys and values, and `git log` shows one commit per write in order with the fixed
    author, message and parent chain; an empty insert, an invalid insert and a delete of a missing
    key add no commit.
 2. Two fresh durable stores applying the same write sequence produce the same commit ids and
-   object bytes; keys and values with quotes, slashes and non-ASCII text round-trip through JSON
-   and `git show`.
+   object bytes; keys and values with quotes, slashes, non-ASCII text and an empty key get safe
+   file names and round-trip exactly through `git show`; unchanged value blobs are reused.
 3. On a cluster, a write on a follower and a script goal's write replicate the same head to every
    node, a clone through another node matches, a leader kill leaves the history cloneable, and
-   snapshot catch-up and sealing keep `store.json` and the store view consistent; with
+   snapshot catch-up and sealing keep the `store` tree and the store view consistent; with
    `STORAGE.PATH`, a restart after `kill -9` keeps the history cloneable.
 4. `/git/store` answers 405 on writes, 404 on unknown repositories/objects/unsafe paths, 401 with
    `WWW-Authenticate: Bearer` for a missing or wrong token when `AUTH.TOKEN` is set, serves the
@@ -162,7 +170,7 @@ All are behavioural and go through the public HTTP API or real git commands with
 | Smart HTTP upload-pack or git push | The existing dumb HTTP route is read-only |
 | Changing challenge/goal repository layout or `/git/goal-{id}` behaviour | Backwards compatibility |
 | Changing legacy, `/v2` or script/goal semantics | The git history is additive |
-| Configurable repository name or per-key files | Fixed `store` repository and `store.json` keep commit ids deterministic and keys safe |
+| Configurable repository name or file naming scheme | Fixed `store` repository and percent-encoded file names keep commit ids deterministic and keys safe |
 | TLS, per-user accounts or token rotation | Out of scope of the access boundary |
 | Changing the running systemd unit on oc-bastion | Running-server changes wait for the owner |
 | `OPS-03` extra CI jobs | `.github/workflows/ci.yml` is pinned by the repository guards |

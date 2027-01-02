@@ -1,12 +1,15 @@
-//! Deterministic git objects for coding goals and the replicated repository store.
+//! Deterministic git objects for coding goals, the replicated repository store and the git-backed
+//! key/value store history.
 //!
 //! A passing coding goal gets one read-only repository `goal-{id}` with one root commit on
-//! `refs/heads/main`. Object ids and bytes depend only on the goal id, task, files and seed, never
-//! on the clock or the node: the author and committer are fixed and the tree is sorted by name.
+//! `refs/heads/main`; every committed key/value write appends a commit to repository `store`
+//! holding one file per key. Object ids and bytes depend only on the inputs, never on the clock
+//! or the node: the author and committer are fixed and the tree is sorted by name.
 
 use std::collections::BTreeMap;
 
 use miniz_oxide::deflate::compress_to_vec_zlib;
+use miniz_oxide::inflate::decompress_to_vec_zlib;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -19,12 +22,15 @@ const OBJECTS: TableDefinition<&str, &[u8]> = TableDefinition::new("git_objects"
 const REFS: TableDefinition<&str, &str> = TableDefinition::new("git_refs");
 
 const AUTHOR: &str = "rs3 <rs3@localhost> 0 +0000";
+/// Repository name of the replicated git history of the key/value store.
+const STORE: &str = "store";
+const STORE_MESSAGE: &str = "store update\n";
 
 /// Every repository row, as a snapshot carries it.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 pub struct Image {
-    /// `(repository/object-id, compressed bytes)`.
-    pub objects: Vec<(String, Vec<u8>)>,
+    /// `(repository/object-id, base64 of the compressed loose object)`.
+    pub objects: Vec<(String, String)>,
     /// `(repository, commit id)`.
     pub refs: Vec<(String, String)>,
 }
@@ -176,10 +182,197 @@ pub fn build(goal_id: u64, task: &str, files: &[(String, String)]) -> Result<Com
     })
 }
 
+/// Percent-encode a key into a safe flat git file name. Letters, digits, `-` and `_` stay literal,
+/// every other byte becomes `%XX` (uppercase hex), and the empty key becomes `%`.
+fn store_file_name(key: &str) -> String {
+    let mut name = String::new();
+    for byte in key.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    if name.is_empty() {
+        name.push('%');
+    }
+    name
+}
+
+/// Whether `txn` already holds a `store` head.
+pub(crate) fn has_store_history(txn: &redb::WriteTransaction) -> Result<bool, JournalError> {
+    let refs = txn.open_table(REFS).map_err(storage)?;
+    Ok(refs.get(STORE).map_err(storage)?.is_some())
+}
+
+fn corrupt_store() -> JournalError {
+    JournalError::Storage("corrupt store history".to_owned())
+}
+
+fn stored_object(txn: &redb::WriteTransaction, id: &str) -> Result<Option<Vec<u8>>, JournalError> {
+    let table = txn.open_table(OBJECTS).map_err(storage)?;
+    let key = object_key(STORE, id);
+    Ok(table
+        .get(key.as_str())
+        .map_err(storage)?
+        .map(|value| value.value().to_vec()))
+}
+
+/// The content of a loose object of `kind`, without its git header.
+fn loose_content(bytes: &[u8], kind: &str) -> Option<Vec<u8>> {
+    let raw = decompress_to_vec_zlib(bytes).ok()?;
+    let nul = raw.iter().position(|&b| b == 0)?;
+    let content = &raw[nul + 1..];
+    let header = format!("{kind} {}", content.len());
+    (raw[..nul] == header.as_bytes()[..]).then(|| content.to_vec())
+}
+
+/// Parse the flat tree of a `store` commit into file name -> blob id.
+fn parse_store_tree(tree: &[u8]) -> Option<BTreeMap<Vec<u8>, String>> {
+    let mut rows = BTreeMap::new();
+    let mut rest = tree;
+    while !rest.is_empty() {
+        let space = rest.iter().position(|&b| b == b' ')?;
+        let after = &rest[space + 1..];
+        let nul = after.iter().position(|&b| b == 0)?;
+        let id = after.get(nul + 1..nul + 21)?;
+        rows.insert(after[..nul].to_vec(), hex(id));
+        rest = after.get(nul + 21..)?;
+    }
+    Some(rows)
+}
+
+/// The current `store` head and its tree rows.
+fn load_store_rows(
+    txn: &redb::WriteTransaction,
+) -> Result<(String, BTreeMap<Vec<u8>, String>), JournalError> {
+    let parent = {
+        let refs = txn.open_table(REFS).map_err(storage)?;
+        refs.get(STORE)
+            .map_err(storage)?
+            .map(|value| value.value().to_owned())
+    }
+    .ok_or_else(corrupt_store)?;
+    let commit = stored_object(txn, &parent)?.ok_or_else(corrupt_store)?;
+    let content = loose_content(&commit, "commit").ok_or_else(corrupt_store)?;
+    let tree_id = content
+        .split(|&b| b == b'\n')
+        .next()
+        .and_then(|line| line.strip_prefix(b"tree "))
+        .and_then(|id| std::str::from_utf8(id).ok())
+        .map(str::to_owned)
+        .ok_or_else(corrupt_store)?;
+    let tree = stored_object(txn, &tree_id)?.ok_or_else(corrupt_store)?;
+    let content = loose_content(&tree, "tree").ok_or_else(corrupt_store)?;
+    let rows = parse_store_tree(&content).ok_or_else(corrupt_store)?;
+    Ok((parent, rows))
+}
+
+/// Write one deterministic `store` commit over `rows`, parented on `parent`.
+fn write_store_commit(
+    txn: &redb::WriteTransaction,
+    parent: Option<&str>,
+    rows: BTreeMap<Vec<u8>, String>,
+    mut objects: BTreeMap<String, Vec<u8>>,
+) -> Result<(), JournalError> {
+    let mut tree = Vec::new();
+    for (name, id) in &rows {
+        tree.extend_from_slice(b"100644 ");
+        tree.extend_from_slice(name);
+        tree.push(0);
+        tree.extend_from_slice(&decode_hex(id));
+    }
+    let tree_id = object_id("tree", &tree);
+    objects
+        .entry(tree_id.clone())
+        .or_insert_with(|| loose("tree", &tree));
+    let mut content = format!("tree {tree_id}\n");
+    if let Some(parent) = parent {
+        content.push_str(&format!("parent {parent}\n"));
+    }
+    content.push_str(&format!(
+        "author {AUTHOR}\ncommitter {AUTHOR}\n\n{STORE_MESSAGE}"
+    ));
+    let commit = object_id("commit", content.as_bytes());
+    objects
+        .entry(commit.clone())
+        .or_insert_with(|| loose("commit", content.as_bytes()));
+    {
+        let mut table = txn.open_table(OBJECTS).map_err(storage)?;
+        for (id, bytes) in &objects {
+            let key = object_key(STORE, id);
+            table
+                .insert(key.as_str(), bytes.as_slice())
+                .map_err(storage)?;
+        }
+    }
+    {
+        let mut refs = txn.open_table(REFS).map_err(storage)?;
+        refs.insert(STORE, commit.as_str()).map_err(storage)?;
+    }
+    Ok(())
+}
+
+/// Append the root `store` commit holding the full `entries`.
+pub(crate) fn record_store_root(
+    txn: &redb::WriteTransaction,
+    entries: &[(String, String)],
+) -> Result<(), JournalError> {
+    let mut rows = BTreeMap::new();
+    let mut objects = BTreeMap::new();
+    {
+        let stored = txn.open_table(OBJECTS).map_err(storage)?;
+        for (key, value) in entries {
+            let id = object_id("blob", value.as_bytes());
+            let row = object_key(STORE, &id);
+            if stored.get(row.as_str()).map_err(storage)?.is_none() {
+                objects
+                    .entry(id.clone())
+                    .or_insert_with(|| loose("blob", value.as_bytes()));
+            }
+            rows.insert(store_file_name(key).into_bytes(), id);
+        }
+    }
+    write_store_commit(txn, None, rows, objects)
+}
+
+/// Append a `store` commit for a committed put batch, reusing unchanged rows from the head tree.
+pub(crate) fn record_store_put(
+    txn: &redb::WriteTransaction,
+    entries: &[(String, String)],
+) -> Result<(), JournalError> {
+    let (parent, mut rows) = load_store_rows(txn)?;
+    let mut objects = BTreeMap::new();
+    {
+        let stored = txn.open_table(OBJECTS).map_err(storage)?;
+        for (key, value) in entries {
+            let id = object_id("blob", value.as_bytes());
+            let row = object_key(STORE, &id);
+            if stored.get(row.as_str()).map_err(storage)?.is_none() && !objects.contains_key(&id) {
+                objects.insert(id.clone(), loose("blob", value.as_bytes()));
+            }
+            rows.insert(store_file_name(key).into_bytes(), id);
+        }
+    }
+    write_store_commit(txn, Some(&parent), rows, objects)
+}
+
+/// Append a `store` commit for a committed removal, reusing unchanged rows from the head tree.
+pub(crate) fn record_store_remove(
+    txn: &redb::WriteTransaction,
+    key: &str,
+) -> Result<(), JournalError> {
+    let (parent, mut rows) = load_store_rows(txn)?;
+    rows.remove(&store_file_name(key).into_bytes());
+    write_store_commit(txn, Some(&parent), rows, BTreeMap::new())
+}
+
 /// Every object and ref row as of `txn`.
 pub(crate) fn dump_in(txn: &redb::ReadTransaction) -> Result<Image, JournalError> {
     Ok(Image {
-        objects: dump_table(txn, OBJECTS, |key, value| (key.to_owned(), value.to_vec()))?,
+        objects: dump_table(txn, OBJECTS, |key, value| {
+            (key.to_owned(), crate::snapshots::encode_bundle(value))
+        })?,
         refs: dump_table(txn, REFS, |key, value| (key.to_owned(), value.to_owned()))?,
     })
 }
@@ -190,7 +383,10 @@ pub(crate) fn replace_in(txn: &redb::WriteTransaction, image: &Image) -> Result<
     txn.delete_table(REFS).map_err(storage)?;
     {
         let mut objects = txn.open_table(OBJECTS).map_err(storage)?;
-        for (key, bytes) in &image.objects {
+        for (key, text) in &image.objects {
+            let bytes = crate::snapshots::decode_bundle(text).ok_or_else(|| {
+                JournalError::Storage(format!("invalid git object image for {key}"))
+            })?;
             objects
                 .insert(key.as_str(), bytes.as_slice())
                 .map_err(storage)?;

@@ -1,5 +1,40 @@
 # Milestones
 
+## v1.0 M014 Git-backed store history (Shipped: 2027-01-02)
+
+**Delivered:** rs3 keeps a git-backed history of its key/value store: every committed key/value
+write also appends one deterministic commit to a replicated read-only git repository `store` with
+one percent-encoded file per key holding its raw value, served for `git clone` through the
+existing `/git/store` dumb HTTP routes and replicated with the store through Raft, restart,
+snapshot catch-up, failover and sealing.
+
+**Phases completed:** 3 phases (33–35), 5 requirements.
+
+**Key accomplishments:**
+- **Deterministic store commits:** `Store::apply_in` updates the redb `kv` table and appends the
+  `store` commit in the same transaction; `src/git.rs` parses the previous tree to reuse
+  unchanged blob ids, percent-encodes keys into safe flat file names, and keeps fixed
+  author/committer `rs3 <rs3@localhost> 0 +0000`, fixed message `store update` and parent
+  chaining; empty inserts and failed or refused writes add no commit, and the in-memory store is
+  unchanged.
+- **Replicated serving and survival:** the `git_objects`/`git_refs` rows travel in the Raft
+  state-machine image (objects base64-encoded for compact snapshots); the existing read-only
+  `/git/{repo}` routes serve `/git/store` with the read barrier, 405 writes, 404 unknown/unsafe
+  paths, bearer-token auth and 503 without `STORAGE.PATH`; a real `git clone` shows the full
+  linear history, and the history survives restart, snapshot install, a leader kill and sealing.
+- **Docs and regression:** `Readme.md` and `docs/distributed-design.md` document the repository,
+  per-key file naming, commit layout, clone example and limits; existing routes, JavaScript ops
+  and limits, snapshots, goal repositories, goals/replay, sessions, cluster, ACP and auth stay
+  unchanged.
+
+**Requirements:** 5/5 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, single-node real-git
+tests, cluster replication/failover/snapshot tests, CI required checks). Changed-Rust mutation
+testing killed every viable mutant. No human UAT pending.
+
+---
+
 ## v0.9 M013 TypeScript execution for durable script goals (Shipped: 2027-01-02)
 
 **Delivered:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts

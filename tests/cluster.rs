@@ -1842,6 +1842,207 @@ mod cluster_git {
             &commit,
         );
     }
+
+    fn clone_store(dir: &Path, port: u16, name: &str, commit: &str) -> PathBuf {
+        let out = dir.join(name);
+        let url = format!("http://127.0.0.1:{port}/git/store");
+        let run = git(dir, &["clone", &url, out.to_str().unwrap()]);
+        assert!(
+            run.status.success(),
+            "clone store through port {port} failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let head = git(&out, &["rev-parse", "HEAD"]);
+        assert!(head.status.success());
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), commit);
+        out
+    }
+
+    fn show_file(clone: &Path, spec: &str) -> String {
+        let out = git(clone, &["show", spec]);
+        assert!(
+            out.status.success(),
+            "git show {spec} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("git show stdout is UTF-8")
+    }
+
+    fn tree_names(clone: &Path) -> Vec<String> {
+        let out = git(clone, &["ls-tree", "--name-only", "HEAD"]);
+        assert!(
+            out.status.success(),
+            "git ls-tree failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn store_heads_agree(cluster: &Cluster, nodes: &[usize]) -> Option<String> {
+        let heads: Vec<String> = nodes
+            .iter()
+            .map(|node| {
+                let (status, body) =
+                    cluster.request_status(*node, "GET", "/git/store/info/refs", "");
+                (status == 200).then_some(
+                    body.strip_suffix("\trefs/heads/main\n")
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?;
+        heads
+            .iter()
+            .all(|head| head == &heads[0])
+            .then(|| heads[0].clone())
+    }
+
+    #[test]
+    fn store_history_replicates_clones_and_survives_leader_kill_and_restart() {
+        let mut cluster = Cluster::start("cluster-store-git", 3);
+        let leader = cluster.leader();
+        let follower = (leader + 1) % 3;
+        let other = (leader + 2) % 3;
+        let (status, body) =
+            cluster.request_status(follower, "POST", "/insert", r#"{"b":"2","a":"1"}"#);
+        assert_eq!(status, 200, "node {follower}: {body}");
+        let first = wait_until(
+            "every node to have the first store head",
+            Duration::from_secs(30),
+            || store_heads_agree(&cluster, &[0, 1, 2]),
+        );
+        for node in 0..3 {
+            let clone = clone_store(
+                &cluster.dir.0,
+                cluster.ports[node],
+                &format!("store-clone-{node}"),
+                &first,
+            );
+            assert_eq!(tree_names(&clone), ["a", "b"]);
+            assert_eq!(show_file(&clone, "HEAD:a"), "1");
+            assert_eq!(show_file(&clone, "HEAD:b"), "2");
+        }
+
+        let script = json!({"job": "rs3.insert({from_script: '1'}); 'ok'"}).to_string();
+        let (status, body) = cluster.request_status(follower, "POST", "/insert", &script);
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = cluster.request_status(follower, "PATCH", "/key/job", "");
+        assert_eq!(status, 200, "{body}");
+        let second = wait_until(
+            "every node to have the script store commit",
+            Duration::from_secs(30),
+            || store_heads_agree(&cluster, &[0, 1, 2]).filter(|head| head != &first),
+        );
+        let clone = clone_store(
+            &cluster.dir.0,
+            cluster.ports[follower],
+            "store-clone-script",
+            &second,
+        );
+        assert_eq!(tree_names(&clone), ["a", "b", "from_script", "job"]);
+        assert_eq!(show_file(&clone, "HEAD:from_script"), "1");
+        assert_eq!(
+            show_file(&clone, "HEAD:job"),
+            "rs3.insert({from_script: '1'}); 'ok'"
+        );
+        assert_eq!(show_file(&clone, "HEAD~1:a"), "1");
+        let count = git(&clone, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "3");
+
+        cluster.kill(leader);
+        let reply =
+            cluster.request_when_available(follower, "POST", "/insert", r#"{"after":"kill"}"#);
+        assert!(!reply.contains("error"), "{reply}");
+        let third = wait_until(
+            "the surviving nodes to agree on the post-kill store head",
+            Duration::from_secs(30),
+            || store_heads_agree(&cluster, &[follower, other]).filter(|head| head != &second),
+        );
+        let clone = clone_store(
+            &cluster.dir.0,
+            cluster.ports[follower],
+            "store-clone-after-kill",
+            &third,
+        );
+        assert_eq!(
+            tree_names(&clone),
+            ["a", "after", "b", "from_script", "job"]
+        );
+        assert_eq!(show_file(&clone, "HEAD:after"), "kill");
+
+        cluster.restart(leader);
+        wait_until(
+            "the restarted node to serve the store head",
+            Duration::from_secs(60),
+            || {
+                let (status, body) =
+                    cluster.request_status(leader, "GET", "/git/store/info/refs", "");
+                (status == 200 && body == format!("{third}\trefs/heads/main\n")).then_some(())
+            },
+        );
+        let clone = clone_store(
+            &cluster.dir.0,
+            cluster.ports[leader],
+            "store-clone-restarted",
+            &third,
+        );
+        assert_eq!(
+            tree_names(&clone),
+            ["a", "after", "b", "from_script", "job"]
+        );
+        assert_eq!(show_file(&clone, "HEAD:after"), "kill");
+    }
+
+    #[test]
+    fn store_history_survives_a_snapshot_install_on_a_wiped_node() {
+        let mut cluster = Cluster::start("cluster-store-git-snapshot", 3);
+        for n in 0..130 {
+            let reply = cluster.request_when_available(
+                0,
+                "POST",
+                "/insert",
+                &format!(r#"{{"k{n}":"v{n}"}}"#),
+            );
+            assert!(!reply.contains("error"), "{reply}");
+        }
+        let head = wait_until(
+            "every node to have the store head",
+            Duration::from_secs(30),
+            || store_heads_agree(&cluster, &[0, 1, 2]),
+        );
+        let victim = (cluster.leader() + 1) % 3;
+        cluster.kill(victim);
+        let node = format!("node{}.db", victim + 1);
+        std::fs::remove_file(cluster.dir.0.join(&node)).unwrap();
+        let _ = std::fs::remove_dir_all(cluster.dir.0.join(format!("{node}.fragments")));
+        cluster.restart(victim);
+        wait_until(
+            "the restarted node to serve the store head",
+            Duration::from_secs(60),
+            || {
+                let (status, body) =
+                    cluster.request_status(victim, "GET", "/git/store/info/refs", "");
+                (status == 200 && body == format!("{head}\trefs/heads/main\n")).then_some(())
+            },
+        );
+        let clone = clone_store(
+            &cluster.dir.0,
+            cluster.ports[victim],
+            "store-clone-catchup",
+            &head,
+        );
+        let mut expected: Vec<String> = (0..130).map(|n| format!("k{n}")).collect();
+        expected.sort();
+        assert_eq!(tree_names(&clone), expected);
+        assert_eq!(show_file(&clone, "HEAD:k0"), "v0");
+        assert_eq!(show_file(&clone, "HEAD:k129"), "v129");
+        let count = git(&clone, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "130");
+    }
 }
 
 #[cfg(test)]
