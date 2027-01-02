@@ -121,23 +121,23 @@
     {
       "number": "24",
       "name": "Token configuration and HTTP bearer boundary",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "25",
       "name": "Raft peer authentication and protected cluster",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "26",
       "name": "ACP token client, documentation and regression",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
     "command": "/gsd-discuss-phase",
     "label": "Discuss the first phase",
-    "reason": "Project initialized \u2014 plan your first phase"
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2027-01-02T00:30:00.000Z"
+  "updated_at": "2027-01-02T01:45:00.000Z"
 }

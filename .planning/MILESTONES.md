@@ -1,5 +1,32 @@
 # Milestones
 
+## v0.7 M011 Bearer-token access boundary (Shipped: 2027-01-02)
+
+**Delivered:** rs3 has an optional shared bearer token (`AUTH.TOKEN`) that protects every HTTP
+route and `/raft/*`, authenticates Raft peer calls, leader forwards and fragment downloads, and is
+sent by the `rs3 acp` client, while unset behaviour stays exactly as before.
+
+**Phases completed:** 3 phases (24–26), 6 requirements.
+
+**Key accomplishments:**
+- **Token configuration and HTTP boundary:** `AUTH.TOKEN` validates 1–256 visible ASCII bytes,
+  stays hidden from logs and `Debug`, and every HTTP route answers 401 JSON `unauthorized` with
+  `WWW-Authenticate: Bearer` before any handler or write when the header is missing or wrong; the
+  comparison is constant time and the scheme is case-insensitive.
+- **Raft peer authentication:** peer RPCs, leader forwards and fragment downloads carry the token,
+  so a 3-node cluster sharing the token elects, replicates, seals and fails over while unauthorised
+  `/raft/*` requests answer 401.
+- **ACP client, docs and regression:** `rs3 acp` reads and validates `AUTH.TOKEN` and sends it to
+  every node; `Readme.md`, `docs/distributed-design.md` and `docs/agent-os-opportunities.md`
+  document the boundary and its plaintext-HTTP warning; the existing suite stays green with no token.
+
+**Requirements:** 6/6 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, changed-Rust mutation
+testing, CI required checks). No human UAT pending.
+
+---
+
 ## v0.6 M010 Workspace snapshots and backup (Shipped: 2027-01-01)
 
 **Delivered:** rs3 keeps named git-bundle workspace snapshots in its replicated store: upload, list,
