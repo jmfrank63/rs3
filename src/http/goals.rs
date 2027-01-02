@@ -746,6 +746,15 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn two_script_goals_get_distinct_ids() {
+        let f = fixture(1_000_000, Some(1));
+        put(&f.state, "job", "'ok'").await;
+        let first = create(&f.state, &script_body("job")).await;
+        let second = create(&f.state, &script_body("job")).await;
+        assert_ne!(first, second);
+    }
+
+    #[actix_web::test]
     async fn a_failing_script_reports_failed_with_js_error_and_no_output() {
         let f = fixture(1_000_000, Some(1));
         put(&f.state, "job", "throw new Error('boom')").await;
@@ -1079,7 +1088,9 @@ mod tests {
         assert_eq!(goal["outcome"], "success", "{goal}");
         let f = code_fixture(vec![]);
         let tight = json!({"kind": "code", "task": "t", "max_iterations": 1, "budget": 1});
-        create(&f.state, &tight).await;
+        let first = create(&f.state, &tight).await;
+        let second = create(&f.state, &tight).await;
+        assert_ne!(first, second);
     }
 
     #[actix_web::test]
