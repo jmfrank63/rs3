@@ -121,6 +121,9 @@ differs, so nodes with different modules decline each other's coding goals, and 
 startup. `MODEL.REPLIES` is a JSON file holding a list of strings: the k-th model call gets reply k, and
 running out ends a coding goal `llm_error`. It stands in for the model and is refused together with
 `MODEL.PATH`.
+`AUTH.TOKEN` is an optional shared bearer token of 1 to 256 visible ASCII characters (no spaces);
+an invalid value stops startup with an `error:` line naming `AUTH.TOKEN`. Unset means no
+authentication. See Authentication below.
 The names are
 case-insensitive (`SERVER.HOST`, `server.host` and `Server.Port` all work).
 The dotenv file and dotted environment names use the dot; single-underscore
@@ -128,7 +131,7 @@ names such as `SERVER_HOST` and `SERVER_PORT` are ignored. In the environment,
 `SERVER__HOST` and `SERVER__PORT` are aliases for `SERVER.HOST` and
 `SERVER.PORT`. `CLUSTER.SNAPSHOT_EVERY` (default 10000, must be positive) is
 how many log entries a node applies between snapshots. Every other variable is
-ignored by the server. Separately, `rs3 acp` reads `ACP_UNAVAILABLE_TIMEOUT`,
+ignored by the server. Separately, `rs3 acp` reads `ACP_UNAVAILABLE_TIMEOUT` and `AUTH.TOKEN`,
 the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
 `RUSTY_V8_ARCHIVE`/`RUSTY_V8_MIRROR`.
 
@@ -173,6 +176,25 @@ the tests and the smoke script read `RS3_MODEL_DIR`, and the build reads
   `POST /insert` does, so every node sees them. When the cluster cannot
   answer, the op throws `Error: unavailable: <reason>`. Writes made before
   that stay, as with any script error.
+- **Authentication:** `AUTH.TOKEN` sets one optional shared bearer token.
+  When it is set, every HTTP route (legacy, `/v2`, snapshots, git, goals,
+  sessions, ACP and `/raft/*`) requires `Authorization: Bearer <token>`.
+  A missing header, another scheme or a wrong token answers 401 with
+  `{"error":"unauthorized","message":"missing or invalid bearer token"}`,
+  content type `application/json` and the header `WWW-Authenticate: Bearer`,
+  before any handler runs or any write happens. The scheme is matched
+  case-insensitively, the token is compared in constant time and it is never
+  logged or echoed. All cluster nodes must set the same token; Raft peer calls
+  and fragment downloads carry it, and `rs3 acp` reads `AUTH.TOKEN` from its
+  environment and sends it to every node. The token travels over plaintext
+  HTTP, so use a trusted private network or a TLS reverse proxy in front; TLS,
+  per-user accounts and token rotation are not built in.
+
+  ```sh
+  env AUTH.TOKEN='replace-with-a-long-random-token' cargo run --release --locked
+  curl -H 'Authorization: Bearer replace-with-a-long-random-token' \
+    http://127.0.0.1:5000/v2/list
+  ```
 - **A broken dotenv file stops startup.** A line that does not parse, a file
   that starts with a UTF-8 byte order mark (BOM) or an unreadable file gives a
   line that starts with `error: invalid configuration: .env: ` and exit 1.
@@ -190,6 +212,7 @@ port 5000 standing in for the port used):
 | `SERVER.PORT=abc` | ``error: invalid configuration: invalid type: string "abc", expected an integer for key `server.port` in the environment`` |
 | `SERVER.PORT=70000` | ``error: invalid configuration: invalid type: 64-bit unsigned integer `70000`, expected an unsigned 16 bit integer for key `server.port` `` |
 | `SERVER.PORT=` (empty) | ``error: invalid configuration: invalid type: string "", expected an integer for key `server.port` in the environment`` |
+| `AUTH.TOKEN=` (empty) or a token with spaces, non-ASCII, control characters or over 256 bytes | `error: invalid configuration: AUTH.TOKEN must be 1 to 256 visible ASCII characters` |
 | `SERVER.HOST=` (empty) | `error: cannot bind :5000: failed to lookup address information: Name or service not known` |
 | `STORAGE.PATH` in a missing directory, or held open by another process | `error: cannot open storage: <path>: <cause>` |
 | port already in use | `error: cannot bind 127.0.0.1:5000: Address already in use (os error 98)` |
@@ -800,7 +823,9 @@ every restart empties it, and the goal and session routes (and so the T3 Code
 adapter) answer 503. To keep data, add `StateDirectory=rs3` to `[Service]` and
 add `STORAGE.PATH=/var/lib/rs3/rs3.redb` to the `env` arguments in
 `ExecStart` (not tested on a server yet). Other settings (`SCHEDULER.WORKERS`,
-`MODEL.*`, `CLUSTER.*`) also have dotted names, so pass them the same way.
+`MODEL.*`, `CLUSTER.*`, `AUTH.TOKEN`) also have dotted names, so pass them the
+same way (for example `RS3_AUTH_TOKEN` in `/etc/rs3/rs3.conf` and
+`AUTH.TOKEN=${RS3_AUTH_TOKEN}` in `ExecStart`).
 
 ### Service user and sandbox
 
@@ -886,10 +911,12 @@ If `deploy/rs3.service` changed, re-install it and run
 
 ### Security note
 
-rs3 has no authentication: anyone who can reach the port can store data and
-run JavaScript. Keep the loopback default (`RS3_HOST=127.0.0.1`), or put
-something you control in front of it, such as a reverse proxy with
-authentication and TLS. TLS is not built in.
+rs3 has an optional shared bearer token (`AUTH.TOKEN`). Without it, anyone who
+can reach the port can store data and run JavaScript. Keep the loopback default
+(`RS3_HOST=127.0.0.1`), or set `AUTH.TOKEN` and put something you control in
+front of it, such as a reverse proxy with TLS. TLS is not built in, and the
+token itself crosses plaintext HTTP; per-user accounts and token rotation are
+not built in either.
 
 Loopback is not private. Every local user and process can still reach rs3
 on `127.0.0.1`, even behind a reverse proxy, and so can web pages open in a
@@ -901,9 +928,10 @@ same host still connects over loopback.
 
 In cluster mode the nodes talk to each other over the same port through
 `/raft/*` routes (`append`, `vote`, `snapshot`, `forward`, `read_index`,
-`fragment/{id}`). These routes have no authentication either: anyone who can
-reach a node's port can take part in the cluster's protocol. Keep the peers
-on a private network.
+`fragment/{id}`). These routes use the same bearer boundary: without
+`AUTH.TOKEN` anyone who can reach a node's port can take part in the cluster's
+protocol, and with it every node must set the same token. Keep the peers on a
+private network either way.
 
 ### Troubleshooting
 

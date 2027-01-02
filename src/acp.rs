@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinSet;
 
+use crate::config::AuthToken;
+
 /// Seconds a call keeps trying while the cluster is unavailable, unless overridden.
 const DEFAULT_UNAVAILABLE_TIMEOUT: u64 = 300;
 const UNAVAILABLE_TIMEOUT_ENV: &str = "ACP_UNAVAILABLE_TIMEOUT";
@@ -133,6 +135,8 @@ enum CallError {
 struct Nodes {
     client: Client,
     urls: Vec<String>,
+    /// The bearer token sent on every node request, when `AUTH.TOKEN` is set.
+    token: Option<AuthToken>,
     /// How long one call keeps trying before it answers unavailable.
     wait: Duration,
     /// The node that answered last; each call starts there.
@@ -203,6 +207,9 @@ impl Nodes {
         let mut request = self.client.request(method.clone(), url).timeout(limit);
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token.value());
         }
         let retry = |e: reqwest::Error| CallError::Unavailable(e.to_string());
         let reply = request.send().await.map_err(retry)?;
@@ -829,6 +836,11 @@ pub async fn run(urls: &[String]) -> Result<(), String> {
     if urls.is_empty() {
         return Err("usage: rs3 acp <node-url>...".into());
     }
+    let token = match std::env::var("AUTH.TOKEN") {
+        Ok(raw) => Some(AuthToken::parse(raw).map_err(|e| format!("invalid configuration: {e}"))?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(e) => return Err(format!("AUTH.TOKEN is not valid UTF-8: {e}")),
+    };
     let wait = match std::env::var(UNAVAILABLE_TIMEOUT_ENV) {
         Ok(value) => value.parse().map_err(|_| {
             format!("{UNAVAILABLE_TIMEOUT_ENV} must be whole seconds, got {value:?}")
@@ -850,6 +862,7 @@ pub async fn run(urls: &[String]) -> Result<(), String> {
                 .iter()
                 .map(|u| u.trim_end_matches('/').to_owned())
                 .collect(),
+            token,
             wait: Duration::from_secs(wait),
             preferred: Arc::default(),
         },

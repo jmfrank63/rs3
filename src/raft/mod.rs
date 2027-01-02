@@ -51,11 +51,12 @@ pub const MAX_PAYLOAD_ENTRIES: u64 = 300;
 
 /// The settings a node's Raft runs with (`CLUSTER.SNAPSHOT_EVERY`, `CLUSTER.HEARTBEAT_MS` and
 /// `CLUSTER.MAX_PAYLOAD_ENTRIES`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tuning {
     pub snapshot_every: u64,
     pub heartbeat_ms: u64,
     pub max_payload_entries: u64,
+    pub auth_token: Option<crate::config::AuthToken>,
 }
 
 impl Default for Tuning {
@@ -64,6 +65,7 @@ impl Default for Tuning {
             snapshot_every: 10_000,
             heartbeat_ms: HEARTBEAT_MS,
             max_payload_entries: MAX_PAYLOAD_ENTRIES,
+            auth_token: None,
         }
     }
 }
@@ -186,6 +188,8 @@ pub struct Node {
     runtime: Option<tokio::runtime::Runtime>,
     http: reqwest::Client,
     heard: network::Heard,
+    /// The bearer token sent on peer RPCs and fragment downloads.
+    pub(crate) auth_token: Option<crate::config::AuthToken>,
     /// When this node last became leader; `None` while it does not lead.
     led_since: std::sync::Mutex<Option<std::time::Instant>>,
     /// How long a peer may stay silent before the leader moves its goals elsewhere: two call
@@ -206,11 +210,12 @@ impl Node {
         tuning: Tuning,
     ) -> Result<Self, BoxError> {
         let heartbeat_ms = tuning.heartbeat_ms;
+        let auth_token = tuning.auth_token.clone();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .thread_name("rs3-raft")
             .enable_all()
             .build()?;
-        let network = network::Network::new(heartbeat_ms)?;
+        let network = network::Network::new(heartbeat_ms, auth_token.clone())?;
         let started = runtime.spawn(Self::boot(
             id,
             members.clone(),
@@ -225,6 +230,7 @@ impl Node {
                 runtime: Some(runtime),
                 http: network.client,
                 heard: network.heard,
+                auth_token,
                 led_since: Default::default(),
                 silence: 2 * rpc_timeout(heartbeat_ms),
                 deadline: request_deadline(heartbeat_ms),
@@ -353,7 +359,11 @@ impl Node {
     ) -> Result<T, ClusterError> {
         let leader = leader.ok_or(ClusterError::NotLeader(None))?;
         let url = format!("http://{}/raft/{path}", leader.addr);
-        let reply = self.http.post(url).json(body).send().await.map_err(|e| {
+        let mut request = self.http.post(url).json(body);
+        if let Some(token) = &self.auth_token {
+            request = request.bearer_auth(token.value());
+        }
+        let reply = request.send().await.map_err(|e| {
             if e.is_connect() {
                 ClusterError::NoQuorum
             } else if path == "forward" {
@@ -602,6 +612,7 @@ mod tests {
             snapshot_every: 7,
             heartbeat_ms: 500,
             max_payload_entries: 20,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(

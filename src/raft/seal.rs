@@ -302,10 +302,11 @@ pub(crate) async fn gather(
             continue;
         };
         let (client, addr) = (node.http.clone(), peer.addr.clone());
+        let token = node.auth_token.clone();
         fetches.spawn(async move {
             (
                 index,
-                super::network::fetch_fragment(&client, &addr, stream).await,
+                super::network::fetch_fragment(&client, &addr, stream, token.as_ref()).await,
             )
         });
     }

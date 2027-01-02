@@ -25,11 +25,15 @@ pub type Heard = Arc<Mutex<HashMap<u64, Instant>>>;
 pub struct Network {
     pub client: reqwest::Client,
     pub heard: Heard,
+    token: Option<crate::config::AuthToken>,
 }
 
 impl Network {
     /// A client whose connect and call timeouts scale with the heartbeat.
-    pub fn new(heartbeat_ms: u64) -> Result<Self, reqwest::Error> {
+    pub fn new(
+        heartbeat_ms: u64,
+        token: Option<crate::config::AuthToken>,
+    ) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .connect_timeout(super::connect_timeout(heartbeat_ms))
             .timeout(super::rpc_timeout(heartbeat_ms))
@@ -37,20 +41,24 @@ impl Network {
         Ok(Self {
             client,
             heard: Heard::default(),
+            token,
         })
     }
 }
 
 /// The bytes of fragment file `stream` held by the peer at `addr`, or `None` when it is down,
 /// slow or has none.
-pub async fn fetch_fragment(client: &reqwest::Client, addr: &str, stream: u64) -> Option<Vec<u8>> {
-    let reply = client
-        .get(format!("http://{addr}/raft/fragment/{stream}"))
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
+pub async fn fetch_fragment(
+    client: &reqwest::Client,
+    addr: &str,
+    stream: u64,
+    token: Option<&crate::config::AuthToken>,
+) -> Option<Vec<u8>> {
+    let mut request = client.get(format!("http://{addr}/raft/fragment/{stream}"));
+    if let Some(token) = token {
+        request = request.bearer_auth(token.value());
+    }
+    let reply = request.send().await.ok()?.error_for_status().ok()?;
     Some(reply.bytes().await.ok()?.to_vec())
 }
 
@@ -60,6 +68,7 @@ pub struct Peer {
     id: u64,
     addr: String,
     heard: Heard,
+    token: Option<crate::config::AuthToken>,
 }
 
 impl Peer {
@@ -77,7 +86,11 @@ impl Peer {
         E: DeserializeOwned + std::error::Error,
     {
         let url = format!("http://{}/raft/{path}", self.addr);
-        let sent = self.client.post(url).json(req).send().await;
+        let mut request = self.client.post(url).json(req);
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token.value());
+        }
+        let sent = request.send().await;
         let reply = match sent {
             Ok(r) => r.error_for_status(),
             Err(e) => Err(e),
@@ -116,6 +129,7 @@ impl RaftNetworkFactory<TypeConfig> for Network {
             id: target,
             addr: node.addr.clone(),
             heard: self.heard.clone(),
+            token: self.token.clone(),
         }
     }
 }
@@ -171,7 +185,7 @@ mod tests {
         addr: String,
         heartbeat_ms: u64,
     ) -> Box<RPCError<u64, BasicNode, RaftError<u64>>> {
-        let mut peer = Network::new(heartbeat_ms)
+        let mut peer = Network::new(heartbeat_ms, None)
             .unwrap()
             .new_client(2, &BasicNode::new(addr))
             .await;

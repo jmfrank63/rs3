@@ -11,7 +11,8 @@
 //! (case-insensitive) are used. `MODEL.PATH` and `MODEL.TOKENIZER` go together. The
 //! environment also accepts `SERVER__HOST` and `SERVER__PORT` as aliases for the dotted
 //! server keys. Server host and port default to `127.0.0.1` and `5000`; invalid values are
-//! an error. Without `STORAGE.PATH`
+//! an error. `AUTH.TOKEN` is an optional shared bearer token of 1 to 256 visible ASCII
+//! characters; unset means no authentication. Without `STORAGE.PATH`
 //! the store keeps its data in memory only. `SCHEDULER.WORKERS` (default 2) and
 //! `MODEL.TOKENS_PER_SECOND` (default 1000) must be positive integers.
 use std::ffi::OsString;
@@ -23,7 +24,7 @@ use config::{Config, ConfigError, Environment};
 use serde::Deserialize;
 
 /// The only configuration keys read from the dotenv file and the environment.
-const CONFIG_KEYS: [&str; 18] = [
+const CONFIG_KEYS: [&str; 19] = [
     "server.host",
     "server.port",
     "storage.path",
@@ -42,7 +43,54 @@ const CONFIG_KEYS: [&str; 18] = [
     "cluster.shrink_after",
     "cluster.heartbeat_ms",
     "cluster.max_payload_entries",
+    "auth.token",
 ];
+
+/// A configured shared bearer token. Its `Debug` output never reveals the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuthToken(String);
+
+impl AuthToken {
+    /// Validate and wrap a token: 1 to 256 visible ASCII bytes.
+    pub fn parse(raw: impl Into<String>) -> Result<Self, String> {
+        let raw = raw.into();
+        if raw.is_empty() || raw.len() > 256 || !raw.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            return Err("AUTH.TOKEN must be 1 to 256 visible ASCII characters".to_owned());
+        }
+        Ok(Self(raw))
+    }
+
+    /// The bearer value for an `Authorization` header.
+    pub(crate) fn value(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `candidate` equals this token, compared in constant time.
+    pub fn matches(&self, candidate: &str) -> bool {
+        let expected = self.0.as_bytes();
+        let given = candidate.as_bytes();
+        let mut diff = expected.len() ^ given.len();
+        let max = expected.len().max(given.len());
+        for i in 0..max {
+            let a = expected.get(i).copied().unwrap_or(0);
+            let b = given.get(i).copied().unwrap_or(0);
+            diff |= (a ^ b) as usize;
+        }
+        diff == 0
+    }
+}
+
+impl std::fmt::Debug for AuthToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AuthToken(<redacted>)")
+    }
+}
+
+/// Optional shared-token authentication.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthSettings {
+    pub token: Option<AuthToken>,
+}
 
 /// Address the HTTP server binds to.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -260,8 +308,14 @@ pub struct Settings {
     pub scheduler: SchedulerSettings,
     pub model: ModelSettings,
     pub checker: CheckerSettings,
+    pub auth: AuthSettings,
     /// `None` runs a single node exactly as before.
     pub cluster: Option<ClusterSettings>,
+}
+
+#[derive(Default, Deserialize)]
+struct RawAuth {
+    token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -276,6 +330,8 @@ struct RawSettings {
     model: ModelSettings,
     #[serde(default)]
     checker: CheckerSettings,
+    #[serde(default)]
+    auth: RawAuth,
     #[serde(default)]
     cluster: RawCluster,
 }
@@ -388,12 +444,21 @@ impl Settings {
         if cluster.is_some() && raw.storage.path.is_none() {
             return Err(invalid("a cluster needs STORAGE.PATH"));
         }
+        let auth = AuthSettings {
+            token: raw
+                .auth
+                .token
+                .map(AuthToken::parse)
+                .transpose()
+                .map_err(invalid)?,
+        };
         Ok(Self {
             server: raw.server,
             storage: raw.storage,
             scheduler: raw.scheduler,
             model: raw.model,
             checker: raw.checker,
+            auth,
             cluster,
         })
     }
@@ -593,6 +658,7 @@ mod tests {
                 scheduler: SchedulerSettings::default(),
                 model: ModelSettings::default(),
                 checker: CheckerSettings::default(),
+                auth: AuthSettings::default(),
                 cluster: None,
             }
         );
@@ -1014,5 +1080,55 @@ mod tests {
         let e = Settings::from_sources(Ok(dotenvy::from_read_iter(content.as_bytes())), env(&[]))
             .unwrap_err();
         assert!(e.to_string().starts_with(".env: "), "unexpected error: {e}");
+    }
+
+    #[test]
+    fn auth_token_is_optional_and_validated_without_leaking_its_value() {
+        let unset = Settings::from_map(vars(&[("SERVER.HOST", "h"), ("SERVER.PORT", "1")]))
+            .expect("token is optional");
+        assert_eq!(unset.auth.token, None);
+
+        let settings =
+            Settings::from_map(vars(&[("AUTH.TOKEN", "abc")])).expect("valid token configures");
+        let token = settings.auth.token.clone().expect("token set");
+        assert!(token.matches("abc"));
+        assert!(!token.matches("abd"));
+        assert!(!token.matches("abx"));
+        assert!(!token.matches("ab"));
+        assert!(!token.matches("abcd"));
+        let debug = format!("{settings:?}");
+        assert!(debug.contains("redacted"), "{debug}");
+        assert!(!debug.contains("abc"), "token leaked in debug: {debug}");
+
+        let longest = "a".repeat(256);
+        for ok in ["!", "~", longest.as_str()] {
+            assert!(AuthToken::parse(ok).is_ok(), "{ok:?} should be valid");
+        }
+        let too_long = "a".repeat(257);
+        for bad in [
+            "" as &str,
+            "two words",
+            "tab\there",
+            "café",
+            too_long.as_str(),
+        ] {
+            let error = AuthToken::parse(bad).unwrap_err();
+            assert!(error.contains("AUTH.TOKEN"), "{error}");
+            if !bad.is_empty() {
+                assert!(!error.contains(bad), "value echoed: {error}");
+            }
+        }
+
+        let from_sources = Settings::from_sources(
+            Ok(dotenvy::from_read_iter("AUTH.TOKEN=file\n".as_bytes())),
+            env(&[("AUTH.TOKEN", "env")]),
+        )
+        .expect("valid token sources");
+        assert!(
+            from_sources
+                .auth
+                .token
+                .is_some_and(|token| token.matches("env"))
+        );
     }
 }

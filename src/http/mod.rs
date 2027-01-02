@@ -4,6 +4,7 @@ use actix_web::{HttpResponse, Responder, get, patch, web};
 use crate::state::AppState;
 use error::ApiError;
 
+pub mod auth;
 pub mod error;
 pub mod git;
 pub mod goals;
