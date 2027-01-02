@@ -19,6 +19,14 @@ PATCH scripts. Type and syntax diagnostics answer 422 `typescript_error`
 before any JS job or write runs; runtime errors and limits answer the same
 `js_*` errors as JavaScript PATCH.
 
+The same compilation and typed script globals apply to a TypeScript script goal
+(`POST /goals` with `{"priority":0,"typescript":"key"}`): the emitted JavaScript
+is pinned at creation and then runs through the same ops, `rs3` facade, limits,
+sandbox and replay as a JavaScript script goal. Changing or deleting the key
+after creation changes nothing, and a missing key or a type/syntax diagnostic
+answers 404 `not_found` or 422 `typescript_error` before any goal, JS job or
+write happens.
+
 Every op takes and returns strings. Errors are ordinary JavaScript exceptions
 that a script can catch with `try`/`catch`. After a nested host fault, every op
 throws `Error: internal error` for the rest of the PATCH. After the nesting
@@ -384,6 +392,11 @@ and only new ops run live, so each write is applied once. The script must
 therefore make the same op calls in the same order every time. Use
 `op_rs3_now()` and `op_rs3_random()` instead of `Date.now()`, `new Date()` or
 `Math.random()`, which give different values on a rerun.
+
+A TypeScript script goal (`POST /goals` with `{"priority":0,"typescript":"<key>"}`)
+is compiled once at creation with the same rules and typed script globals as
+TypeScript PATCH; the emitted JavaScript is pinned in the start record and then
+replayed exactly like a JavaScript script goal.
 
 - A rerun that calls a different op, or the same op with different arguments,
   throws `Error: replay diverged`, and the goal fails with `replay_diverged`.

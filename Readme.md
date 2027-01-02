@@ -338,7 +338,10 @@ diagnostics answer 422 `typescript_error` before any JS job runs or any write
 happens; a missing key answers 404 `not_found`, and runtime errors, Promises,
 timeouts, heap limits, depth limits, the queue and cluster commits behave
 exactly as on `PATCH /v2/key/{key}`. With `AUTH.TOKEN` set, the route requires
-the same bearer token as every other route.
+the same bearer token as every other route. The same compiler and typed script
+globals are used by a TypeScript script goal (`POST /goals` with
+`{"priority":0,"typescript":"key"}`); its emitted JavaScript is pinned at
+creation and runs as a durable script goal.
 
 Errors have the same `{"error","message"}` bodies and statuses as the legacy
 routes, for example `404 {"error":"not_found","message":"key not found: a"}`.
@@ -429,18 +432,28 @@ Up to `SCHEDULER.WORKERS` goals run at once, the highest `priority` first.
 this node has created and the checks it has run since it started. Recycling (`CHECKER.RECYCLE_AFTER`)
 and a trapped check each add an instance.
 
-**`POST /goals`** answers 201 `{"id":1}` once the goal is durable. There are two kinds of body:
+**`POST /goals`** answers 201 `{"id":1}` once the goal is durable. The body selects the kind:
 
 ```sh
 # generation: the built-in deterministic model writes `budget` numbers from `seed` and `prompt`
 curl -X POST localhost:5000/goals -d '{"priority":0,"budget":50,"seed":7,"prompt":"hello"}'
 # script: runs the script stored under key `job` (its text is pinned at creation)
 curl -X POST localhost:5000/goals -d '{"priority":0,"script":"job"}'
+# TypeScript script: compiles the stored value at creation and runs the emitted JavaScript
+curl -X POST localhost:5000/goals -d '{"priority":0,"typescript":"job"}'
 ```
 
 `budget` must be at least 1 (otherwise 422 `{"error":"invalid_input","message":"invalid input: budget must be at least 1"}`).
 A script key that does not exist answers 404 `not_found`; any other body shape answers 422 `invalid_input`.
 A script goal runs the script like `PATCH /key/{key}` does, so it uses the same ops.
+A TypeScript script goal reads the stored value behind the read barrier and compiles it once
+at creation with the same strict ES2022 rules and typed script globals (`console` and the `rs3`
+facade) as `PATCH /v2/typescript/{key}`; the emitted JavaScript is pinned in the goal's start
+record and runs as a durable script goal with the same replay, limits, cluster, failover and
+sealing behaviour. A missing key answers 404 `not_found`, and type or syntax diagnostics answer
+422 `typescript_error` with the same message as the TypeScript PATCH route before any goal is
+created, any JS job runs or anything is written; changing or deleting the key after creation
+changes nothing.
 
 **`GET /goals/{id}`** answers 200 `{"status":...,"output":...,"error":...}`. An unknown or
 non-numeric id answers 404 `{"error":"not_found","message":"goal not found: 99"}`.

@@ -1,5 +1,40 @@
 # Milestones
 
+## v0.9 M013 TypeScript execution for durable script goals (Shipped: 2027-01-02)
+
+**Delivered:** rs3 runs a durable script goal written in TypeScript: `POST /goals` accepts
+`{"priority":<i64>,"typescript":"<key>"}`, reads the stored value behind the read barrier, compiles
+it once at creation with the embedded tsc-rs checker under the same strict ES2022 rules and script
+globals (`console` and the typed `rs3` facade) as `PATCH /v2/typescript/{key}`, pins the emitted
+JavaScript in `Record::ScriptStart`, and runs it with the same durability, replay, limits, cluster,
+failover and sealing behaviour as a JavaScript script goal.
+
+**Phases completed:** 3 phases (30–32), 4 requirements.
+
+**Key accomplishments:**
+- **Goal creation and diagnostics:** `POST /goals` accepts the `typescript` body beside the existing
+  generation, script and coding bodies; `src/http/mod.rs::compile_typescript` is shared with
+  `PATCH /v2/typescript/{key}`, so diagnostics answer the same deterministic 422 `typescript_error`
+  message, a checker host fault answers 500 `internal`, a missing key answers 404 `not_found`, and
+  nothing is created, run or written on refusal.
+- **Pinned durable execution:** the clean compile pins the emitted JavaScript in the goal's start
+  record at creation, so changing or deleting the key after creation changes nothing; the goal runs
+  through the existing script-goal worker with the same ops, facade, logged time/random, limits,
+  cancellation, restart replay, exactly-once writes, cluster replication, leader-kill failover and
+  sealing.
+- **Docs and regression:** `Readme.md` and `docs/js-ops.md` document the `typescript` goal body,
+  answers, pinned JavaScript and shared script globals; existing routes, JavaScript and TypeScript
+  PATCH, JS ops/limits, snapshots, git goals, generation/script/coding goals, replay, sessions,
+  cluster, sealing, ACP and auth stay unchanged.
+
+**Requirements:** 4/4 v1 requirements checked off.
+
+**Closeout:** Automated verification passed (`scripts/quality.sh quick`, 47 in-process goal route
+tests, rewrite/replay and cluster integration tests, CI required checks). Changed-Rust mutation
+testing killed every viable mutant (17 caught, 0 missed). No human UAT pending.
+
+---
+
 ## v0.8 M012 TypeScript execution via tsc-rs (Shipped: 2027-01-02)
 
 **Delivered:** rs3 executes TypeScript stored in its key/value store through

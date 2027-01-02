@@ -7,6 +7,7 @@
 use actix_web::{HttpResponse, delete, get, post, web};
 use serde::Deserialize;
 
+use super::compile_typescript;
 use super::error::ApiError;
 use super::kv::{blocking_failed, read_barrier};
 use crate::goals::{
@@ -33,6 +34,7 @@ enum NewGoal {
     Code(CodeGoal),
     Generation(Generation),
     Script(ScriptGoal),
+    TypeScript(TypeScriptGoal),
 }
 
 /// A coding goal: the ported write, check, run, fix loop on the node's canned replies.
@@ -103,6 +105,13 @@ struct ScriptGoal {
     script: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypeScriptGoal {
+    priority: i64,
+    typescript: String,
+}
+
 pub(super) fn goals(state: &AppState) -> Result<Goals, ApiError> {
     state.goals.clone().ok_or(ApiError::GoalsUnavailable)
 }
@@ -129,45 +138,72 @@ async fn create(state: web::Data<AppState>, body: web::Bytes) -> Result<HttpResp
     let goals = goals(&state)?;
     let new: NewGoal = parse_body(&body, "goal")?;
     let id = match new {
-        NewGoal::Code(g) => {
-            let (priority, spec) = g.spec()?;
-            let budget = spec.budget;
-            web::block(move || {
-                let start = goals.code_start(spec).map_err(StoreError::InvalidInput)?;
-                Ok::<_, ApiError>(goals.create_from(priority, budget, &start)?)
-            })
-            .await
-        }
-        NewGoal::Generation(g) => {
-            let budget = u64::try_from(g.budget)
-                .ok()
-                .filter(|b| *b >= 1)
-                .ok_or_else(|| StoreError::InvalidInput("budget must be at least 1".into()))?;
-            let spec = GoalSpec {
-                priority: g.priority,
-                budget,
-                seed: g.seed,
-                prompt: g.prompt,
-            };
-            web::block(move || {
-                let start = goals
-                    .start_record(&spec)
-                    .map_err(StoreError::InvalidInput)?;
-                Ok::<_, ApiError>(goals.create_from(spec.priority, budget, &start)?)
-            })
-            .await
-        }
-        NewGoal::Script(g) => {
-            read_barrier(&state).await?;
-            let source = state.store.get(&g.script)?;
-            web::block(move || {
-                Ok::<_, ApiError>(goals.create_script(g.priority, g.script, source)?)
-            })
-            .await
-        }
-    }
-    .map_err(blocking_failed)??;
+        NewGoal::Code(g) => create_code(goals, g).await?,
+        NewGoal::Generation(g) => create_generation(goals, g).await?,
+        NewGoal::Script(g) => create_script(&state, goals, g).await?,
+        NewGoal::TypeScript(g) => create_typescript(&state, goals, g).await?,
+    };
     Ok(HttpResponse::Created().json(serde_json::json!({ "id": id })))
+}
+
+async fn create_code(goals: Goals, g: CodeGoal) -> Result<u64, ApiError> {
+    let (priority, spec) = g.spec()?;
+    let budget = spec.budget;
+    web::block(move || {
+        let start = goals.code_start(spec).map_err(StoreError::InvalidInput)?;
+        Ok::<_, ApiError>(goals.create_from(priority, budget, &start)?)
+    })
+    .await
+    .map_err(blocking_failed)?
+}
+
+async fn create_generation(goals: Goals, g: Generation) -> Result<u64, ApiError> {
+    let budget = u64::try_from(g.budget)
+        .ok()
+        .filter(|b| *b >= 1)
+        .ok_or_else(|| StoreError::InvalidInput("budget must be at least 1".into()))?;
+    let spec = GoalSpec {
+        priority: g.priority,
+        budget,
+        seed: g.seed,
+        prompt: g.prompt,
+    };
+    web::block(move || {
+        let start = goals
+            .start_record(&spec)
+            .map_err(StoreError::InvalidInput)?;
+        Ok::<_, ApiError>(goals.create_from(spec.priority, budget, &start)?)
+    })
+    .await
+    .map_err(blocking_failed)?
+}
+
+async fn create_script(state: &AppState, goals: Goals, g: ScriptGoal) -> Result<u64, ApiError> {
+    read_barrier(state).await?;
+    let source = state.store.get(&g.script)?;
+    create_script_goal(goals, g.priority, g.script, source).await
+}
+
+async fn create_typescript(
+    state: &AppState,
+    goals: Goals,
+    g: TypeScriptGoal,
+) -> Result<u64, ApiError> {
+    read_barrier(state).await?;
+    let source = state.store.get(&g.typescript)?;
+    let script = compile_typescript(&source)?;
+    create_script_goal(goals, g.priority, g.typescript, script).await
+}
+
+async fn create_script_goal(
+    goals: Goals,
+    priority: i64,
+    name: String,
+    source: String,
+) -> Result<u64, ApiError> {
+    web::block(move || Ok::<_, ApiError>(goals.create_script(priority, name, source)?))
+        .await
+        .map_err(blocking_failed)?
 }
 
 /// Run `act` on goal `path` off the async threads and answer 200
@@ -602,6 +638,10 @@ mod tests {
         json!({"priority": 0, "script": key})
     }
 
+    fn typescript_body(key: &str) -> Value {
+        json!({"priority": 0, "typescript": key})
+    }
+
     #[actix_web::test]
     async fn a_script_goal_runs_the_stored_script_and_reports_its_output() {
         let f = fixture(1_000_000, Some(1));
@@ -706,10 +746,128 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn two_script_goals_get_distinct_ids() {
+        let f = fixture(1_000_000, Some(1));
+        put(&f.state, "job", "'ok'").await;
+        let first = create(&f.state, &script_body("job")).await;
+        let second = create(&f.state, &script_body("job")).await;
+        assert_ne!(first, second);
+    }
+
+    #[actix_web::test]
     async fn a_failing_script_reports_failed_with_js_error_and_no_output() {
         let f = fixture(1_000_000, Some(1));
         put(&f.state, "job", "throw new Error('boom')").await;
         let id = create(&f.state, &script_body("job")).await;
+        assert_eq!(
+            wait_for(&f.state, id, "failed").await,
+            json!({"status": "failed", "output": null, "error": "js_error"})
+        );
+    }
+
+    #[actix_web::test]
+    async fn a_typescript_script_goal_compiles_runs_and_writes() {
+        let f = fixture(1_000_000, Some(1));
+        put(
+            &f.state,
+            "job",
+            r#"interface Point { x: number }
+               const p: Point = { x: 6 };
+               rs3.insert({ typed: "ok" });
+               `${p.x * 20}` as string"#,
+        )
+        .await;
+        let id = create(&f.state, &typescript_body("job")).await;
+        let goal = wait_for(&f.state, id, "done").await;
+        assert_eq!(
+            goal,
+            json!({"status": "done", "output": "120", "error": null})
+        );
+        assert_eq!(f.state.store.get("typed").unwrap(), "ok");
+    }
+
+    #[actix_web::test]
+    async fn a_missing_typescript_key_is_404_and_creates_no_goal() {
+        let f = fixture(1_000_000, None);
+        let resp = call(&f.state, post(typescript_body("nope").to_string())).await;
+        assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
+        let resp = call(&f.state, get_request(1)).await;
+        assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
+    }
+
+    #[actix_web::test]
+    async fn typescript_bodies_that_do_not_fit_are_rejected() {
+        let f = fixture(1_000_000, None);
+        put(&f.state, "job", "1").await;
+        for body in [
+            r#"{"priority":0,"script":"job","typescript":"job"}"#,
+            r#"{"priority":0,"typescript":5}"#,
+            r#"{"typescript":"job"}"#,
+            r#"{"priority":0,"typescript":"job","extra":1}"#,
+        ] {
+            let resp = call(&f.state, post(body)).await;
+            assert_json_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "invalid_input").await;
+        }
+        let resp = call(&f.state, get_request(1)).await;
+        assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
+    }
+
+    #[actix_web::test]
+    async fn typescript_diagnostics_match_the_patch_route_and_create_nothing() {
+        let f = fixture(1_000_000, Some(1));
+        for (key, source) in [
+            (
+                "bad-type",
+                r#"rs3.insert({ ran: "1" }); const x: number = "a"; x"#,
+            ),
+            ("bad-syntax", "const = ;"),
+        ] {
+            put(&f.state, key, source).await;
+            let resp = call(&f.state, post(typescript_body(key).to_string())).await;
+            assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{key}");
+            let goal_error: Value = atest::read_body_json(resp).await;
+            assert_eq!(goal_error["error"], "typescript_error", "{key}");
+
+            let req = atest::TestRequest::patch().uri(&format!("/v2/typescript/{key}"));
+            let resp = call(&f.state, req).await;
+            assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{key}");
+            let patch_error: Value = atest::read_body_json(resp).await;
+            assert_eq!(goal_error, patch_error, "{key}");
+
+            assert!(f.state.store.get("ran").is_err(), "{key} ran");
+            let resp = call(&f.state, get_request(1)).await;
+            assert_json_error(resp, StatusCode::NOT_FOUND, "not_found").await;
+        }
+    }
+
+    #[actix_web::test]
+    async fn changing_or_deleting_the_typescript_key_after_creation_changes_nothing() {
+        let f = fixture(1_000_000, None);
+        put(&f.state, "job", r#"const x: string = "old"; x"#).await;
+        let old = create(&f.state, &typescript_body("job")).await;
+        put(&f.state, "job", r#"const x: string = "new"; x"#).await;
+        let new = create(&f.state, &typescript_body("job")).await;
+        let req = atest::TestRequest::delete().uri("/key/job");
+        assert_eq!(call(&f.state, req).await.status(), StatusCode::OK);
+        f.state
+            .goals
+            .as_ref()
+            .unwrap()
+            .start_workers(NonZeroUsize::new(1).unwrap());
+        assert_eq!(wait_for(&f.state, old, "done").await["output"], "old");
+        assert_eq!(wait_for(&f.state, new, "done").await["output"], "new");
+    }
+
+    #[actix_web::test]
+    async fn a_failing_typescript_script_goal_reports_js_error_and_no_output() {
+        let f = fixture(1_000_000, Some(1));
+        put(
+            &f.state,
+            "job",
+            r#"const n: number = 1; throw new Error("boom")"#,
+        )
+        .await;
+        let id = create(&f.state, &typescript_body("job")).await;
         assert_eq!(
             wait_for(&f.state, id, "failed").await,
             json!({"status": "failed", "output": null, "error": "js_error"})
@@ -930,7 +1088,9 @@ mod tests {
         assert_eq!(goal["outcome"], "success", "{goal}");
         let f = code_fixture(vec![]);
         let tight = json!({"kind": "code", "task": "t", "max_iterations": 1, "budget": 1});
-        create(&f.state, &tight).await;
+        let first = create(&f.state, &tight).await;
+        let second = create(&f.state, &tight).await;
+        assert_ne!(first, second);
     }
 
     #[actix_web::test]

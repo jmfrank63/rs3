@@ -363,6 +363,50 @@ mod tests {
     }
 
     #[test]
+    fn a_typescript_script_goal_created_on_a_follower_survives_a_leader_kill() {
+        let mut cluster = Cluster::start("cluster-ts-goal", 3);
+        let leader = cluster.leader();
+        let follower = (leader + 1) % cluster.len();
+        let source = r#"rs3.insert({ from_ts_goal: "yes" });
+            "ts-goal" as string"#;
+        let body = serde_json::json!({ "tsjob": source }).to_string();
+        cluster.request_when_available(follower, "POST", "/v2/insert", &body);
+        let id = cluster.create_goal(follower, r#"{"priority":0,"typescript":"tsjob"}"#);
+        let done = wait_until("the TypeScript script goal to finish", WAIT, || {
+            let goal = cluster.goal(follower, id);
+            (goal["status"] == "done").then_some(goal)
+        });
+        assert_eq!(done["output"], "ts-goal", "{done}");
+        for node in 0..cluster.len() {
+            let got = cluster.request_when_available(node, "GET", "/v2/key/from_ts_goal", "");
+            let parsed: serde_json::Value = serde_json::from_str(&got).expect(&got);
+            assert_eq!(parsed["value"], "yes", "node {node}: {got}");
+        }
+
+        cluster.kill(leader);
+        let survivor = (leader + 1) % cluster.len();
+        let goal = cluster.goal(survivor, id);
+        assert_eq!(goal["output"], "ts-goal", "{goal}");
+        let got = cluster.request_when_available(survivor, "GET", "/v2/key/from_ts_goal", "");
+        let parsed: serde_json::Value = serde_json::from_str(&got).expect(&got);
+        assert_eq!(parsed["value"], "yes", "node {survivor}: {got}");
+        let body = serde_json::json!({
+            "tsjob2": r#"rs3.insert({ after_ts_kill: "1" }); 42 as number"#
+        })
+        .to_string();
+        cluster.request_when_available(survivor, "POST", "/v2/insert", &body);
+        let next = cluster.create_goal(survivor, r#"{"priority":0,"typescript":"tsjob2"}"#);
+        let done = wait_until("the second TypeScript script goal to finish", WAIT, || {
+            let goal = cluster.goal(survivor, next);
+            (goal["status"] == "done").then_some(goal)
+        });
+        assert_eq!(done["output"], "42", "{done}");
+        let got = cluster.request_when_available(survivor, "GET", "/v2/key/after_ts_kill", "");
+        let parsed: serde_json::Value = serde_json::from_str(&got).expect(&got);
+        assert_eq!(parsed["value"], "1", "{got}");
+    }
+
+    #[test]
     fn a_cluster_script_sees_a_missing_key_and_reads_through_the_log() {
         let cluster = Cluster::start("cluster-script-missing", 3);
         let source = r#"let m; try { Deno.core.ops.op_rs3_delete('nope') } catch (e) { m = e.message }

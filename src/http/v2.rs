@@ -4,8 +4,7 @@ use actix_web::{HttpResponse, Responder, delete, get, patch, post, web};
 use serde_json::{Map, Value, json};
 
 use super::error::ApiError;
-use super::{kv, run_patch};
-use crate::checker::{self, CompileResult, Diagnostic};
+use super::{compile_typescript, kv, run_patch};
 use crate::state::AppState;
 use crate::store::{Command, Response, StoreError, legacy};
 
@@ -104,20 +103,6 @@ pub async fn patch_key(
     Ok(HttpResponse::Ok().json(json!({"key": key, "result": result})))
 }
 
-/// Format diagnostics as the `typescript_error` message, one entry per diagnostic in order.
-fn diagnostics_message(diagnostics: &[Diagnostic]) -> String {
-    let entries: Vec<String> = diagnostics
-        .iter()
-        .map(|d| {
-            format!(
-                "{}:{}:{} TS{}: {}",
-                d.file, d.line, d.column, d.code, d.message
-            )
-        })
-        .collect();
-    format!("typescript error: {}", entries.join("; "))
-}
-
 /// `PATCH /v2/typescript/{key}` compiles the stored TypeScript value and runs the emitted
 /// JavaScript on the JS pool, with the same limits and cluster semantics as `PATCH /v2/key/{key}`.
 #[patch("/v2/typescript/{key}")]
@@ -128,16 +113,7 @@ pub async fn patch_typescript_key(
     let key = path.into_inner();
     kv::read_barrier(&state).await?;
     let source = state.store.get(&key)?;
-    let script = match checker::compile(&source) {
-        Ok(CompileResult::Js(js)) => js,
-        Ok(CompileResult::Diagnostics(diagnostics)) => {
-            return Err(ApiError::TypeScriptError(diagnostics_message(&diagnostics)));
-        }
-        Err(error) => {
-            eprintln!("error: checker failure: {error}");
-            return Err(ApiError::Internal);
-        }
-    };
+    let script = compile_typescript(&source)?;
     let result = run_patch(&state, key.clone(), script).await?;
     Ok(HttpResponse::Ok().json(json!({"key": key, "result": result})))
 }
